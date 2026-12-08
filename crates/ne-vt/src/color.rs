@@ -30,7 +30,8 @@ impl Palette {
             0x00b8_94f6,
             0x0056_d4e0,
             0x00c9_d4f0,
-            0x003a_4466,
+            // Bright black. Shells print real text with it, so it has to be readable.
+            0x0076_83a3,
             0x00ff_9aa8,
             0x00a3_f0bf,
             0x00f0_d598,
