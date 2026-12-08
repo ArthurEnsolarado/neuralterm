@@ -771,7 +771,7 @@ dependencies = [
 
 [[package]]
 name = "ne-bench"
-version = "0.0.2"
+version = "0.0.3"
 dependencies = [
  "ne-render",
  "ne-vt",
@@ -780,11 +780,11 @@ dependencies = [
 
 [[package]]
 name = "ne-donut"
-version = "0.0.2"
+version = "0.0.3"
 
 [[package]]
 name = "ne-fetch"
-version = "0.0.2"
+version = "0.0.3"
 dependencies = [
  "sysinfo",
  "windows-sys 0.61.2",
@@ -792,14 +792,14 @@ dependencies = [
 
 [[package]]
 name = "ne-pty"
-version = "0.0.2"
+version = "0.0.3"
 dependencies = [
  "alacritty_terminal",
 ]
 
 [[package]]
 name = "ne-render"
-version = "0.0.2"
+version = "0.0.3"
 dependencies = [
  "memmap2",
  "ne-vt",
@@ -808,7 +808,7 @@ dependencies = [
 
 [[package]]
 name = "ne-tools"
-version = "0.0.2"
+version = "0.0.3"
 dependencies = [
  "ne-donut",
  "windows-sys 0.61.2",
@@ -816,7 +816,7 @@ dependencies = [
 
 [[package]]
 name = "ne-vt"
-version = "0.0.2"
+version = "0.0.3"
 dependencies = [
  "alacritty_terminal",
  "crossbeam-channel",
@@ -825,7 +825,7 @@ dependencies = [
 
 [[package]]
 name = "neuralterm"
-version = "0.0.2"
+version = "0.0.3"
 dependencies = [
  "arboard",
  "ne-donut",

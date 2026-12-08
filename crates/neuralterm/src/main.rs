@@ -58,7 +58,7 @@ impl ApplicationHandler for App {
                 true
             }
             WindowEvent::Occluded(false) => {
-                terminal.window.request_redraw();
+                terminal.show_whole();
                 true
             }
             WindowEvent::Resized(_) => {

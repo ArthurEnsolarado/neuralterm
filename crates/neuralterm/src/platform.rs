@@ -62,6 +62,34 @@ pub fn set_taskbar_icon(window: &Window, size: u32) {
     let _ = (window, size);
 }
 
+#[cfg(windows)]
+fn hwnd(window: &Window) -> Option<windows_sys::Win32::Foundation::HWND> {
+    use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+
+    match window.window_handle().ok()?.as_raw() {
+        RawWindowHandle::Win32(handle) => Some(handle.hwnd.get() as _),
+        _ => None,
+    }
+}
+
+/// Whether Windows is waiting for part of the window to be painted again. Ask
+/// before presenting: presenting marks the whole window as painted.
+pub fn repaint_pending(window: &Window) -> bool {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::Graphics::Gdi::GetUpdateRect;
+        // SAFETY: the handle belongs to a live window of this process, and a null
+        // rectangle only asks whether there is something to paint.
+        hwnd(window)
+            .is_some_and(|hwnd| unsafe { GetUpdateRect(hwnd, std::ptr::null_mut(), 0) != 0 })
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = window;
+        false
+    }
+}
+
 /// Makes the whole window slightly see-through. Only Windows for now.
 pub fn set_opacity(window: &Window, alpha: u8) {
     #[cfg(windows)]
@@ -70,15 +98,10 @@ pub fn set_opacity(window: &Window, alpha: u8) {
             GWL_EXSTYLE, GetWindowLongPtrW, LWA_ALPHA, SetLayeredWindowAttributes,
             SetWindowLongPtrW, WS_EX_LAYERED,
         };
-        use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
-        let Ok(handle) = window.window_handle() else {
+        let Some(hwnd) = hwnd(window) else {
             return;
         };
-        let RawWindowHandle::Win32(handle) = handle.as_raw() else {
-            return;
-        };
-        let hwnd = handle.hwnd.get() as *mut std::ffi::c_void;
         // SAFETY: the handle belongs to a live window of this process.
         unsafe {
             let style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);

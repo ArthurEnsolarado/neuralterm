@@ -215,7 +215,8 @@ cinza, que fica guardada na memória. Desenhar a letra de novo é só misturar a
 
 O pintor lembra o que está na tela. A cada quadro ele compara a grade nova com a antiga, repinta só as
 colunas que mudaram em cada linha e avisa o sistema quais retângulos atualizar. Digitar uma letra
-repinta poucas células, não a janela.
+repinta poucas células, não a janela. Mesmo assim, a imagem inteira é mandada de novo quando o Windows
+pede, e no máximo uma vez por segundo enquanto desenha, caso o sistema a tenha perdido sem avisar.
 
 Bordas (`─ │ ╭ ╬`), blocos (`█ ▒ ▌`) e setas de prompt são desenhados pelo próprio programa em vez de
 vir da fonte, então os vizinhos sempre se encostam.
@@ -322,5 +323,6 @@ A shell é um processo separado e não entra na conta.
 | `no monospaced system font found` | Instale uma das fontes citadas em "Fontes" |
 | Uma letra aparece como quadrado | Nenhuma fonte instalada que o neuralterm consulta tem essa letra |
 | Copiar não faz nada | Selecione o texto antes, depois aperte Ctrl+C ou o botão direito |
+| A janela fica branca, só com alguns pedaços pintados | Atualize para a 0.0.3 ou mais nova com o comando de instalação |
 | `nfetch` não é reconhecido | Compile tudo com `cargo build --release`, não só o terminal |
 | `nhelp`, `donut` ou `ne-vt` não é reconhecido | Rode o comando de instalação de novo, com o neuralterm fechado. Se compilou o código, use os arquivos feitos pelo `packaging/package.ps1` |

@@ -70,5 +70,17 @@
         New-ItemProperty $key -Name $flag -Value 1 -PropertyType DWord | Out-Null
     }
 
+    # Nothing else has to be installed. Still, make sure what was copied runs here, so that
+    # a blocked or broken file shows up now, with a clear message.
+    $runs = $false
+    try {
+        & "$app\nfetch.exe" --json | Out-Null
+        $runs = $LASTEXITCODE -eq 0
+    }
+    catch { }
+    if (-not $runs) {
+        throw "neuralterm was copied to $app, but Windows does not run it. Check whether an antivirus blocked it."
+    }
+
     Write-Host "neuralterm $version is installed. Find it in the Start menu."
 }

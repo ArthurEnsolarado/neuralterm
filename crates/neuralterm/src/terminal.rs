@@ -22,6 +22,9 @@ const BORDER: u32 = 0x0023_2c45;
 const BELL_BORDER: u32 = 0x005b_9dff;
 /// 92% opaque.
 const OPACITY: u8 = 235;
+/// Usually only what changed is sent to the screen. Windows may lose what was
+/// there without saying so, so the whole window goes again this often.
+const WHOLE_TIME: Duration = Duration::from_secs(1);
 const BELL_TIME: Duration = Duration::from_millis(120);
 const SCROLL_MARKER_TIME: Duration = Duration::from_millis(900);
 /// Output floods are drawn at most this often.
@@ -60,6 +63,8 @@ pub struct Terminal {
     /// When to give the text the size of the window.
     resize_at: Option<Instant>,
     drawn_at: Instant,
+    /// When the whole window was last sent to the screen. `None`: send it now.
+    whole_at: Option<Instant>,
 
     pub modifiers: ModifiersState,
     pub pointer: PhysicalPosition<f64>,
@@ -142,6 +147,7 @@ impl Terminal {
             full_screen: false,
             resize_at: None,
             drawn_at: Instant::now(),
+            whole_at: None,
             modifiers: ModifiersState::empty(),
             pointer: PhysicalPosition::new(0.0, 0.0),
             clicks: Clicks::default(),
@@ -163,7 +169,10 @@ impl Terminal {
         // Draw before showing the window, to avoid a white flash.
         terminal.draw();
         terminal.window.set_visible(true);
-        terminal.window.request_redraw();
+        // Showing the window drops its transparency, and what was drawn before
+        // may not have been kept.
+        platform::set_opacity(&terminal.window, OPACITY);
+        terminal.show_whole();
         Ok(terminal)
     }
 
@@ -189,6 +198,12 @@ impl Terminal {
     pub fn redraw_soon(&mut self) {
         self.screen_changed = true;
         self.dirty = true;
+    }
+
+    /// Asks for the whole window to be sent to the screen again.
+    pub fn show_whole(&mut self) {
+        self.whole_at = None;
+        self.window.request_redraw();
     }
 
     /// Called before the event loop sleeps. Returns when it must wake up again.
@@ -253,6 +268,8 @@ impl Terminal {
         else {
             return;
         };
+        // Asked first: presenting, below, marks the whole window as painted.
+        let asked = platform::repaint_pending(&self.window);
         // A failure here is passing (a display change, say): the next event draws again.
         if self.surface.resize(width, height).is_err() {
             return;
@@ -300,8 +317,12 @@ impl Terminal {
 
         join_rows(&mut self.damage);
         let damage: Vec<softbuffer::Rect> = self.damage.iter().filter_map(damage_rect).collect();
-        // Nothing changed but the system asked for a redraw: show the whole frame.
-        let _ = if damage.is_empty() {
+        // The buffer always holds the whole picture, so all of it can be sent
+        // at any time. Nothing changed means the system asked for a redraw.
+        let whole =
+            asked || damage.is_empty() || self.whole_at.is_none_or(|at| at.elapsed() >= WHOLE_TIME);
+        let _ = if whole {
+            self.whole_at = Some(self.drawn_at);
             buffer.present()
         } else {
             buffer.present_with_damage(&damage)
@@ -319,7 +340,7 @@ impl Terminal {
         self.resize_at =
             (grid_for(&self.painter, pixels) != self.size).then(|| Instant::now() + RESIZE_TIME);
         self.screen_changed = true;
-        self.window.request_redraw();
+        self.show_whole();
     }
 
     fn resize_grid(&mut self) {
@@ -345,6 +366,7 @@ impl Terminal {
             self.engine.input(report.to_vec());
         }
         self.redraw_soon();
+        self.whole_at = None;
     }
 
     pub fn scroll(&mut self, to: Scroll) {

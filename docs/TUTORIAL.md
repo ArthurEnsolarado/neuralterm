@@ -216,7 +216,9 @@ which is kept in memory. Drawing the letter again is just blending that picture 
 
 The painter remembers what is on screen. On each frame it compares the new grid with the old one,
 repaints only the columns that changed in each row, and tells the system which rectangles to update.
-Typing one letter repaints a few cells, not the window.
+Typing one letter repaints a few cells, not the window. The whole picture is still sent again when
+Windows asks for it, and at most once a second while drawing, in case the system lost it without
+saying so.
 
 Box drawing (`─ │ ╭ ╬`), blocks (`█ ▒ ▌`) and the prompt arrows are drawn by code instead of coming
 from the font, so neighbors always touch.
@@ -323,5 +325,6 @@ The shell runs as a separate process and is not counted.
 | `no monospaced system font found` | Install one of the fonts listed in "Fonts" |
 | A character shows as a box | No installed font that neuralterm looks at has it |
 | Copy does nothing | Select the text first, then press Ctrl+C or right-click |
+| The window is white, with only some parts painted | Update to 0.0.3 or newer with the install command |
 | `nfetch` is not recognized | Build everything with `cargo build --release`, not only the terminal |
 | `nhelp`, `donut` or `ne-vt` is not recognized | Run the install command again, with neuralterm closed. From source, use the files made by `packaging/package.ps1` |
