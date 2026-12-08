@@ -79,6 +79,18 @@ programas não têm assinatura digital, então o Windows pode avisar sobre um zi
 | Selecionar palavra / linha | Dois / três cliques |
 | Abrir um link | Ctrl+clique |
 
+## Comandos
+
+O neuralterm acrescenta dois comandos próprios à sua shell:
+
+| Digite | O que acontece |
+|---|---|
+| `nfetch` | Mostra de novo o resumo da sua máquina |
+| `neuralterm` | Abre outra janela |
+
+Todo o resto que você digita é respondido pela shell (`dir`, `cd`, `git`...). A rosquinha não é um
+comando: ela já está no canto, e Ctrl+Shift+D mostra ou esconde.
+
 ## O que ele não faz
 
 - Não tem arquivo de configuração: cores, fonte, tamanho inicial e atalhos são fixos.
@@ -116,9 +128,11 @@ O [tutorial](docs/TUTORIAL.pt-BR.md) explica a instalação, o uso e como funcio
 
 ![Cores, estilos de texto e bordas](docs/screenshots/colors.png)
 
-## Organização
+## Por dentro do código
 
-| Parte (crate) | Papel |
+Para quem vai mexer no neuralterm. São pastas de código dentro de `crates/`, **não são comandos**.
+
+| Parte | Papel |
 |---|---|
 | `neuralterm` | O programa: janela, teclado, mouse, área de transferência |
 | `ne-vt` | Motor do terminal, atrás do trait `VtEngine` |

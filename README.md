@@ -78,6 +78,18 @@ programs are not digitally signed, so Windows may warn you about a zip downloade
 | Select a word / a line | Double / triple click |
 | Open a link | Ctrl+click |
 
+## Commands
+
+neuralterm gives your shell two commands of its own:
+
+| Type | What happens |
+|---|---|
+| `nfetch` | Shows the summary of your machine again |
+| `neuralterm` | Opens another window |
+
+Everything else you type is answered by your shell (`dir`, `cd`, `git`...). The donut is not a command:
+it is already in the corner, and Ctrl+Shift+D shows or hides it.
+
 ## What it does not do
 
 - No configuration file: colors, font, starting size and shortcuts are built in.
@@ -115,9 +127,11 @@ The [tutorial](docs/TUTORIAL.md) walks through installation, use and how it work
 
 ![Colors, text attributes and box drawing](docs/screenshots/colors.png)
 
-## Layout
+## Inside the source code
 
-| Crate | Role |
+For people changing neuralterm. These are folders of code under `crates/`, **not commands**.
+
+| Part | Role |
 |---|---|
 | `neuralterm` | The program: window, keyboard, mouse, clipboard |
 | `ne-vt` | Terminal engine, behind the `VtEngine` trait |
