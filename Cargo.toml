@@ -11,13 +11,18 @@ publish = false
 [workspace.dependencies]
 # Exact versions, bumped on purpose.
 alacritty_terminal = { version = "=0.26.0", default-features = false }
-bytemuck = { version = "=1.25.2", features = ["derive"] }
+arboard = { version = "=3.7.0", default-features = false }
 crossbeam-channel = "=0.5.17"
-pollster = "=1.0.3"
+memmap2 = "=0.9.12"
+softbuffer = "=0.4.8"
 swash = "=0.2.10"
 sysinfo = { version = "=0.40.5", default-features = false, features = ["system"] }
-wgpu = { version = "=30.0.2", default-features = false, features = ["std", "parking_lot", "wgsl"] }
 winit = "=0.30.13"
+windows-sys = { version = "=0.61.2", features = [
+    "Win32_Foundation",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
 
 ne-pty = { path = "crates/ne-pty" }
 ne-render = { path = "crates/ne-render" }

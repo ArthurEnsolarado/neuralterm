@@ -34,7 +34,7 @@ Close PowerShell and open it again, so it finds the new programs.
 ### Linux
 
 Install Git, a C toolchain and [rustup](https://rustup.rs) with your distribution's tools.
-You also need a Vulkan driver and a monospaced font (DejaVu Sans Mono or Liberation Mono).
+You also need a monospaced font (DejaVu Sans Mono or Liberation Mono).
 
 ## 3. Get the code and run it
 
@@ -59,6 +59,27 @@ The finished program is `target/release/neuralterm` (`neuralterm.exe` on Windows
 
 Type commands as in any terminal. Closing the window ends the shell, and `exit` closes the window.
 
+The window has no title bar. The three dots at the top right minimize, maximize and close it.
+
+| To | Do this |
+|---|---|
+| Move the window | Drag the empty strip at the top, or Alt+drag anywhere |
+| Maximize / restore | Double-click the top strip, the middle dot, or Ctrl+Shift+Enter |
+| Resize | Drag any edge or corner |
+| Minimize / close | Ctrl+Shift+M / Ctrl+Shift+W |
+| New window | Ctrl+Shift+N |
+| Copy / paste | Ctrl+Shift+C / Ctrl+Shift+V (or Shift+Insert) |
+| Scroll history | Mouse wheel, Shift+PageUp/PageDown/Home/End |
+| Select text / a word / a line | Drag / double click / triple click |
+| Open a link | Ctrl+click |
+
+Ctrl+C alone still interrupts the running program. Typing jumps back to the bottom of the history.
+
+When a program asks for the mouse (an editor or a file manager, for example), clicks go to it.
+Hold Shift to select text instead.
+
+![History and selection](screenshots/history.png)
+
 To run a specific program instead of your shell:
 
 ```sh
@@ -74,8 +95,15 @@ Programs started inside neuralterm can detect it through these variables:
 | `COLORTERM` | `truecolor` |
 | `TERM` (Linux only) | `xterm-256color` |
 
-![Unicode and box drawing](screenshots/unicode.png)
+### Fonts
 
+The main font is the first one found:
+
+- Windows: JetBrains Mono, Cascadia Mono, Consolas, Courier New.
+- Linux: JetBrains Mono, DejaVu Sans Mono, Liberation Mono.
+
+[JetBrains Mono](https://www.jetbrains.com/lp/mono/) is free. Install it and neuralterm uses it the
+next time it starts. Characters the main font lacks come from other system fonts.
 ## 5. How it works
 
 ### From a key press to a letter on screen
@@ -89,7 +117,7 @@ flowchart LR
     P --> IO[IO thread]
     IO --> V[ne-vt: parser and grid]
     V -- wake up --> UI[UI thread]
-    UI --> R[ne-render: glyph atlas and GPU]
+    UI --> R[ne-render: paints what changed]
     R --> W[Window]
 ```
 
@@ -100,22 +128,29 @@ flowchart LR
 3. The terminal does not draw what you typed. The shell sends it back (the "echo").
 4. A separate **IO thread** reads the shell's output and feeds it to the parser, which understands
    escape sequences and updates a grid of cells.
-5. The IO thread wakes the window. A flood of output queues only one redraw at a time.
-6. The window thread copies the visible grid and the renderer draws it.
+5. The IO thread wakes the window. A flood of output queues only one redraw at a time, and frames
+   are drawn at most once every 8 ms.
+6. The window thread copies the visible grid, with every color already resolved, and the painter
+   updates the pixels.
 
 ### Drawing text
 
-The GPU cannot draw letters by itself. The first time a character appears, `swash` turns its font
-outline into a small grayscale picture. The picture is stored in one 1024 x 1024 texture, the
-**glyph atlas**. After that, drawing the letter is just copying a rectangle from the atlas.
+The first time a character appears, `swash` turns its font outline into a small grayscale picture,
+which is kept in memory. Drawing the letter again is just blending that picture in the cell's color.
 
-The font is the first one found: Cascadia Mono, Consolas or Courier New on Windows; DejaVu Sans
-Mono or Liberation Mono on Linux.
+The painter remembers what is on screen. On each frame it compares the new grid with the old one,
+repaints only the columns that changed in each row, and tells the system which rectangles to update.
+Typing one letter repaints a few cells, not the window.
+
+Box drawing (`─ │ ╭ ╬`), blocks (`█ ▒ ▌`) and the prompt arrows are drawn by code instead of coming
+from the font, so neighbors always touch.
+
+No graphics card is needed: everything is painted by the CPU.
 
 ### Doing nothing, cheaply
 
-The event loop uses `ControlFlow::Wait`: the process sleeps until the operating system delivers an
-event. There are no timers redrawing the window and no polling loops of its own.
+The event loop sleeps until the operating system delivers an event. The only timers are short ones
+that end an effect: the border flash of the bell and the scroll position mark.
 
 ### Startup and shutdown
 
@@ -124,6 +159,11 @@ event. There are no timers redrawing the window and no polling loops of its own.
   `ne-vt` answers it.
 - When the shell exits, the window closes.
 
+### Safety choices
+
+- Programs cannot read or write the clipboard by themselves (the OSC 52 sequence is ignored).
+- Pasted text has control characters removed, so it cannot carry hidden commands to the terminal.
+- Only `http`, `https` and `mailto` links can be opened, and only with Ctrl+click.
 ## 6. Change the code
 
 Before sending a change, these three must pass:
@@ -167,19 +207,21 @@ cargo build --release
 cargo run --release -p ne-bench
 ```
 
-`ne-bench` opens neuralterm, waits 5 seconds, measures for 60 seconds, closes it and prints a table.
-Leave the window alone while it runs. Options: `--seconds 30`, `--settle 10`.
+`ne-bench` prints two tables. The first opens neuralterm a few times and measures memory and CPU
+while idle, memory with the history full, and the time to print a large file. The second times the
+painter alone, without a window. Leave the windows alone while it runs.
+Options: `--seconds 30`, `--settle 10`.
 
 "Working set" counts all memory the process has in RAM, including parts shared with other programs.
 The Task Manager "Memory" column shows only the private part, so its number is lower.
 The shell runs as a separate process and is not counted.
-
 ## 8. If something goes wrong
 
 | Problem | What to check |
 |---|---|
 | `linker 'link.exe' not found` | Install the Visual Studio Build Tools (step 2) |
 | `cargo` is not recognized | Close and reopen the terminal after installing Rust |
-| The window never appears | Run without `--release` (`cargo run -p neuralterm`) to see the error message; update the graphics driver |
-| `no monospaced system font found` | Install one of the fonts listed in "Drawing text" |
-| A character shows as a box | The font does not have it |
+| The window never appears | Run without `--release` (`cargo run -p neuralterm`) to see the error message |
+| `no monospaced system font found` | Install one of the fonts listed in "Fonts" |
+| A character shows as a box | No installed font that neuralterm looks at has it |
+| Copy does nothing | Select the text first, then press Ctrl+Shift+C |

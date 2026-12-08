@@ -1,0 +1,122 @@
+//! The few things winit does not cover.
+
+use winit::window::{Window, WindowAttributes};
+
+/// Window look that depends on the system: rounded corners and a thin border.
+pub fn decorate(attributes: WindowAttributes, border: u32) -> WindowAttributes {
+    #[cfg(windows)]
+    {
+        use winit::platform::windows::{CornerPreference, WindowAttributesExtWindows};
+        attributes
+            .with_corner_preference(CornerPreference::Round)
+            .with_border_color(Some(color(border)))
+            .with_undecorated_shadow(true)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = border;
+        attributes
+    }
+}
+
+/// Whether the system draws the window border, so the terminal does not have to.
+pub const SYSTEM_BORDER: bool = cfg!(windows);
+
+pub fn set_border(window: &Window, border: u32) {
+    #[cfg(windows)]
+    {
+        use winit::platform::windows::WindowExtWindows;
+        window.set_border_color(Some(color(border)));
+    }
+    #[cfg(not(windows))]
+    let _ = (window, border);
+}
+
+#[cfg(windows)]
+fn color(rgb: u32) -> winit::platform::windows::Color {
+    winit::platform::windows::Color::from_rgb((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8)
+}
+
+/// Makes the whole window slightly see-through. Only Windows for now.
+pub fn set_opacity(window: &Window, alpha: u8) {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            GWL_EXSTYLE, GetWindowLongPtrW, LWA_ALPHA, SetLayeredWindowAttributes,
+            SetWindowLongPtrW, WS_EX_LAYERED,
+        };
+        use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+
+        let Ok(handle) = window.window_handle() else {
+            return;
+        };
+        let RawWindowHandle::Win32(handle) = handle.as_raw() else {
+            return;
+        };
+        let hwnd = handle.hwnd.get() as *mut std::ffi::c_void;
+        // SAFETY: the handle belongs to a live window of this process.
+        unsafe {
+            let style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+            let layered = style | WS_EX_LAYERED as isize;
+            if style != layered {
+                SetWindowLongPtrW(hwnd, GWL_EXSTYLE, layered);
+                SetLayeredWindowAttributes(hwnd, 0, alpha, LWA_ALPHA);
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = (window, alpha);
+}
+
+/// Programs print links; only ordinary web and mail ones are ever opened.
+pub fn is_openable(uri: &str) -> bool {
+    let lower = uri.to_ascii_lowercase();
+    ["http://", "https://", "mailto:"]
+        .iter()
+        .any(|scheme| lower.starts_with(scheme))
+        && !uri.chars().any(char::is_control)
+}
+
+pub fn open_link(uri: &str) {
+    if !is_openable(uri) {
+        return;
+    }
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::UI::Shell::ShellExecuteW;
+        use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+
+        let wide = |text: &str| -> Vec<u16> { text.encode_utf16().chain([0]).collect() };
+        let (verb, target) = (wide("open"), wide(uri));
+        // SAFETY: both strings end in zero and outlive the call.
+        unsafe {
+            ShellExecuteW(
+                std::ptr::null_mut(),
+                verb.as_ptr(),
+                target.as_ptr(),
+                std::ptr::null(),
+                std::ptr::null(),
+                SW_SHOWNORMAL,
+            );
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        // Failing to open a link is not worth interrupting the terminal.
+        let _ = std::process::Command::new("xdg-open").arg(uri).spawn();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_web_and_mail_links_open() {
+        assert!(is_openable("https://example.com/a?b=1"));
+        assert!(is_openable("MAILTO:someone@example.com"));
+        assert!(!is_openable("file:///c:/windows/system32/calc.exe"));
+        assert!(!is_openable("calc.exe"));
+        assert!(!is_openable("https://a\u{0}b"));
+    }
+}

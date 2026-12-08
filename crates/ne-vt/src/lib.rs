@@ -1,5 +1,12 @@
 //! The terminal engine behind a small trait, so the implementation can be swapped.
 
+mod color;
+mod screen;
+mod view;
+
+#[cfg(test)]
+mod tests;
+
 use std::io;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -9,38 +16,22 @@ use alacritty_terminal::event::{Event, EventListener};
 use alacritty_terminal::event_loop::{EventLoop, EventLoopSender, Msg};
 use alacritty_terminal::grid::Dimensions;
 use alacritty_terminal::sync::FairMutex;
-use alacritty_terminal::term::Config;
-use alacritty_terminal::term::cell::Flags;
-use alacritty_terminal::vte::ansi::CursorShape;
+use alacritty_terminal::term::{Config, Osc52};
 use crossbeam_channel::{Receiver, Sender};
 
+pub use color::{Palette, mix};
 pub use ne_pty::{Command, Size, default_shell};
-
-/// The visible part of the terminal, as plain characters.
-#[derive(Debug, Default)]
-pub struct Screen {
-    pub cols: usize,
-    pub rows: usize,
-    /// `cols * rows` characters, row by row.
-    pub cells: Vec<char>,
-    /// Column and row of the cursor, when it is visible.
-    pub cursor: Option<(usize, usize)>,
-}
-
-impl Screen {
-    /// Text of one row, without trailing spaces.
-    pub fn row_text(&self, row: usize) -> String {
-        let start = row * self.cols;
-        let text: String = self.cells[start..start + self.cols].iter().collect();
-        text.trim_end().to_owned()
-    }
-}
+pub use screen::{Cell, Screen, style};
+pub use view::{Modes, MouseReporting, Scroll, SelectKind};
 
 /// What the window needs to react to.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum VtEvent {
     /// The screen changed.
     Redraw,
+    /// The program set the window title, or cleared it.
+    Title(Option<String>),
+    Bell,
     /// The program running in the terminal ended.
     Exit,
 }
@@ -51,8 +42,15 @@ pub trait VtEngine {
     fn resize(&mut self, size: Size);
     /// Copies the visible screen into `out`, reusing its buffer.
     fn snapshot(&self, out: &mut Screen);
-    /// True when arrow keys must be sent in application mode.
-    fn app_cursor(&self) -> bool;
+    fn modes(&self) -> Modes;
+    fn scroll(&mut self, to: Scroll);
+    /// Starts a selection at a (column, row) of the screen.
+    fn select_start(&mut self, at: (usize, usize), right_half: bool, kind: SelectKind);
+    fn select_update(&mut self, at: (usize, usize), right_half: bool);
+    fn select_clear(&mut self);
+    fn selection_text(&self) -> Option<String>;
+    /// Address of the hyperlink under a cell.
+    fn link_at(&self, col: usize, row: usize) -> Option<String>;
     /// Next pending event, if any.
     fn next_event(&mut self) -> Option<VtEvent>;
 }
@@ -93,6 +91,15 @@ impl Dimensions for Dims {
     }
 }
 
+fn config() -> Config {
+    Config {
+        scrolling_history: 10_000,
+        // Programs may not read or write the clipboard behind the user's back.
+        osc52: Osc52::Disabled,
+        ..Config::default()
+    }
+}
+
 /// [`VtEngine`] built on `alacritty_terminal`.
 pub struct AlacrittyEngine {
     term: Arc<FairMutex<Term<Proxy>>>,
@@ -100,6 +107,7 @@ pub struct AlacrittyEngine {
     events: Receiver<Event>,
     redraw_pending: Arc<AtomicBool>,
     size: Size,
+    palette: Palette,
 }
 
 impl AlacrittyEngine {
@@ -109,6 +117,7 @@ impl AlacrittyEngine {
     pub fn spawn(
         command: &Command,
         size: Size,
+        palette: Palette,
         waker: impl Fn() + Send + Sync + 'static,
     ) -> io::Result<Self> {
         let pty = ne_pty::spawn(command, size)?;
@@ -120,7 +129,7 @@ impl AlacrittyEngine {
             waker: Arc::new(waker),
         };
 
-        let term = Term::new(Config::default(), &Dims(size), proxy.clone());
+        let term = Term::new(config(), &Dims(size), proxy.clone());
         let term = Arc::new(FairMutex::new(term));
         let io_loop = EventLoop::new(term.clone(), proxy, pty, false, false)?;
         let sender = io_loop.channel();
@@ -132,6 +141,7 @@ impl AlacrittyEngine {
             events,
             redraw_pending,
             size,
+            palette,
         })
     }
 
@@ -153,12 +163,35 @@ impl VtEngine for AlacrittyEngine {
     }
 
     fn snapshot(&self, out: &mut Screen) {
-        copy_screen(&self.term.lock(), out);
+        screen::copy_screen(&self.term.lock(), &self.palette, out);
     }
 
-    fn app_cursor(&self) -> bool {
-        use alacritty_terminal::term::TermMode;
-        self.term.lock().mode().contains(TermMode::APP_CURSOR)
+    fn modes(&self) -> Modes {
+        view::modes(&self.term.lock())
+    }
+
+    fn scroll(&mut self, to: Scroll) {
+        view::scroll(&mut self.term.lock(), to);
+    }
+
+    fn select_start(&mut self, at: (usize, usize), right_half: bool, kind: SelectKind) {
+        view::select_start(&mut self.term.lock(), at, right_half, kind);
+    }
+
+    fn select_update(&mut self, at: (usize, usize), right_half: bool) {
+        view::select_update(&mut self.term.lock(), at, right_half);
+    }
+
+    fn select_clear(&mut self) {
+        self.term.lock().selection = None;
+    }
+
+    fn selection_text(&self) -> Option<String> {
+        self.term.lock().selection_to_string()
+    }
+
+    fn link_at(&self, col: usize, row: usize) -> Option<String> {
+        view::link_at(&self.term.lock(), col, row)
     }
 
     fn next_event(&mut self) -> Option<VtEvent> {
@@ -173,6 +206,13 @@ impl VtEngine for AlacrittyEngine {
                 Event::TextAreaSizeRequest(format) => {
                     self.input(format(self.size.into()).into_bytes());
                 }
+                Event::ColorRequest(index, format) => {
+                    let color = self.palette.lookup(index, self.term.lock().colors());
+                    self.input(format(color::unpack(color)).into_bytes());
+                }
+                Event::Title(title) => return Some(VtEvent::Title(Some(title))),
+                Event::ResetTitle => return Some(VtEvent::Title(None)),
+                Event::Bell => return Some(VtEvent::Bell),
                 Event::Exit | Event::ChildExit(_) => return Some(VtEvent::Exit),
                 _ => {}
             }
@@ -184,74 +224,5 @@ impl VtEngine for AlacrittyEngine {
 impl Drop for AlacrittyEngine {
     fn drop(&mut self) {
         self.send(Msg::Shutdown);
-    }
-}
-
-fn copy_screen<T: EventListener>(term: &Term<T>, out: &mut Screen) {
-    out.cols = term.columns();
-    out.rows = term.screen_lines();
-    out.cells.clear();
-    out.cells.resize(out.cols * out.rows, ' ');
-
-    let content = term.renderable_content();
-    let offset = content.display_offset as i32;
-    let blank = Flags::HIDDEN | Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER;
-
-    for indexed in content.display_iter {
-        let Ok(row) = usize::try_from(indexed.point.line.0 + offset) else {
-            continue;
-        };
-        let col = indexed.point.column.0;
-        let c = indexed.cell.c;
-        if row < out.rows && !indexed.cell.flags.intersects(blank) && !c.is_control() {
-            out.cells[row * out.cols + col] = c;
-        }
-    }
-
-    let cursor = content.cursor;
-    out.cursor = usize::try_from(cursor.point.line.0 + offset)
-        .ok()
-        .filter(|row| *row < out.rows && cursor.shape != CursorShape::Hidden)
-        .map(|row| (cursor.point.column.0, row));
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use alacritty_terminal::event::VoidListener;
-    use alacritty_terminal::vte::ansi::Processor;
-
-    fn screen_after(bytes: &[u8]) -> Screen {
-        let size = Size {
-            cols: 20,
-            rows: 4,
-            cell_width: 8,
-            cell_height: 16,
-        };
-        let mut term = Term::new(Config::default(), &Dims(size), VoidListener);
-        let mut parser: Processor = Processor::new();
-        parser.advance(&mut term, bytes);
-        let mut screen = Screen::default();
-        copy_screen(&term, &mut screen);
-        screen
-    }
-
-    #[test]
-    fn copies_text_and_cursor() {
-        let screen = screen_after(b"hello\r\n$> ");
-        assert_eq!(screen.row_text(0), "hello");
-        assert_eq!(screen.row_text(1), "$>");
-        assert_eq!(screen.cursor, Some((3, 1)));
-    }
-
-    #[test]
-    fn escape_sequences_do_not_show_as_text() {
-        let screen = screen_after(b"\x1b[31mred\x1b[0m");
-        assert_eq!(screen.row_text(0), "red");
-    }
-
-    #[test]
-    fn hidden_cursor_is_not_reported() {
-        assert_eq!(screen_after(b"\x1b[?25l").cursor, None);
     }
 }

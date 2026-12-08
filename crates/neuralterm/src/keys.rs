@@ -94,6 +94,61 @@ pub fn encode(
     Some(bytes)
 }
 
+/// Things the terminal itself does, instead of sending the key to the program.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Shortcut {
+    Copy,
+    Paste,
+    NewWindow,
+    Close,
+    Minimize,
+    Maximize,
+    ScrollPageUp,
+    ScrollPageDown,
+    ScrollTop,
+    ScrollBottom,
+}
+
+pub fn shortcut(key: &Key, mods: ModifiersState) -> Option<Shortcut> {
+    let (shift, ctrl, alt) = (mods.shift_key(), mods.control_key(), mods.alt_key());
+    if alt || !shift {
+        return None;
+    }
+    match key {
+        Key::Character(c) if ctrl => match c.to_lowercase().as_str() {
+            "c" => Some(Shortcut::Copy),
+            "v" => Some(Shortcut::Paste),
+            "n" => Some(Shortcut::NewWindow),
+            "w" => Some(Shortcut::Close),
+            "m" => Some(Shortcut::Minimize),
+            _ => None,
+        },
+        Key::Named(NamedKey::Enter) if ctrl => Some(Shortcut::Maximize),
+        Key::Named(NamedKey::Insert) if !ctrl => Some(Shortcut::Paste),
+        Key::Named(NamedKey::PageUp) if !ctrl => Some(Shortcut::ScrollPageUp),
+        Key::Named(NamedKey::PageDown) if !ctrl => Some(Shortcut::ScrollPageDown),
+        Key::Named(NamedKey::Home) if !ctrl => Some(Shortcut::ScrollTop),
+        Key::Named(NamedKey::End) if !ctrl => Some(Shortcut::ScrollBottom),
+        _ => None,
+    }
+}
+
+/// Bytes for pasted text. Control characters are removed, so a paste cannot
+/// smuggle in escape sequences or end the bracketed section early.
+pub fn paste(text: &str, bracketed: bool) -> Vec<u8> {
+    let clean: String = text
+        .replace("\r\n", "\r")
+        .replace('\n', "\r")
+        .chars()
+        .filter(|c| !c.is_control() || matches!(c, '\r' | '\t'))
+        .collect();
+    if bracketed {
+        format!("\x1b[200~{clean}\x1b[201~").into_bytes()
+    } else {
+        clean.into_bytes()
+    }
+}
+
 fn control_byte(c: char) -> Option<u8> {
     match c.to_ascii_lowercase() {
         c @ 'a'..='z' => Some(c as u8 - b'a' + 1),
@@ -157,6 +212,27 @@ mod tests {
         assert_eq!(
             encode(&up, None, ModifiersState::CONTROL, true),
             Some(b"\x1b[1;5A".to_vec())
+        );
+    }
+
+    #[test]
+    fn shortcuts_need_shift() {
+        let ctrl_shift = ModifiersState::CONTROL | ModifiersState::SHIFT;
+        assert_eq!(shortcut(&character("C"), ctrl_shift), Some(Shortcut::Copy));
+        // Ctrl+C alone interrupts the program.
+        assert_eq!(shortcut(&character("c"), ModifiersState::CONTROL), None);
+        assert_eq!(
+            shortcut(&Key::Named(NamedKey::Insert), ModifiersState::SHIFT),
+            Some(Shortcut::Paste)
+        );
+    }
+
+    #[test]
+    fn paste_converts_newlines_and_strips_escapes() {
+        assert_eq!(paste("a\r\nb\nc", false), b"a\rb\rc".to_vec());
+        assert_eq!(
+            paste("x\x1b[201~y", true),
+            b"\x1b[200~x[201~y\x1b[201~".to_vec()
         );
     }
 

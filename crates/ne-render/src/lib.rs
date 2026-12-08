@@ -1,409 +1,482 @@
-//! Draws a grid of characters with wgpu, using a glyph atlas.
+//! Paints a terminal screen into a pixel buffer, on the CPU, redrawing only what changed.
 
-mod atlas;
+mod builtin;
+mod canvas;
 mod font;
+
+#[cfg(test)]
+mod tests;
 
 use std::collections::HashMap;
 
-use atlas::{ATLAS_SIZE, Shelves};
-use font::{CellMetrics, Font};
+use canvas::Canvas;
+use font::{Fonts, Glyph};
+use ne_vt::{Cell, Screen, mix, style};
 
-pub use wgpu::SurfaceTarget;
+pub use canvas::Rect;
 
-const FONT_SIZE: f32 = 16.0;
-const PADDING: f32 = 6.0;
-const BACKGROUND: [f32; 4] = [0.055, 0.063, 0.078, 1.0];
-const FOREGROUND: [f32; 4] = [0.84, 0.86, 0.89, 1.0];
-const CURSOR: [f32; 4] = [0.35, 0.78, 0.72, 1.0];
+/// Logical sizes, multiplied by the display scale.
+const FONT_SIZE: f32 = 13.0;
+const LINE_HEIGHT: f32 = 1.25;
+const PADDING_TOP: f32 = 24.0;
+const PADDING_SIDE: f32 = 16.0;
+const PADDING_BOTTOM: f32 = 12.0;
+const DOT_RADIUS: f32 = 6.0;
+const DOT_SPACING: f32 = 20.0;
+const DOT_CENTER_Y: f32 = 12.0;
+const DOT_RIGHT: f32 = 16.0;
 
-/// What to draw: `cols` characters per row, row by row.
-pub struct Frame<'a> {
-    pub cells: &'a [char],
-    pub cols: usize,
-    /// Column and row of the cursor.
-    pub cursor: Option<(usize, usize)>,
+/// Colors of what the terminal draws around the text.
+#[derive(Debug, Clone, Copy)]
+pub struct Chrome {
+    pub background: u32,
+    pub cursor: u32,
+    /// Window buttons at rest.
+    pub dot: u32,
+    /// Hover colors of minimize, maximize and close.
+    pub minimize: u32,
+    pub maximize: u32,
+    pub close: u32,
+    pub scroll_marker: u32,
 }
 
-#[repr(C)]
-#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
-struct Quad {
-    pos: [f32; 2],
-    size: [f32; 2],
-    uv_pos: [f32; 2],
-    uv_size: [f32; 2],
-    color: [f32; 4],
+impl Chrome {
+    pub const NEURAL_DARK: Chrome = Chrome {
+        background: 0x000b_1020,
+        cursor: 0x005b_9dff,
+        dot: 0x003a_4466,
+        minimize: 0x00e5_c07b,
+        maximize: 0x007e_e0a1,
+        close: 0x00f7_768e,
+        scroll_marker: 0x0076_83a3,
+    };
 }
 
-#[derive(Clone, Copy)]
-struct Glyph {
-    uv: [f32; 2],
-    size: [f32; 2],
-    left: i32,
-    top: i32,
+/// A window button, from left to right.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Button {
+    Minimize,
+    Maximize,
+    Close,
 }
 
-struct AtlasFull;
+const BUTTONS: [Button; 3] = [Button::Minimize, Button::Maximize, Button::Close];
 
-pub struct Renderer {
-    surface: wgpu::Surface<'static>,
-    device: wgpu::Device,
-    queue: wgpu::Queue,
-    config: wgpu::SurfaceConfiguration,
-    pipeline: wgpu::RenderPipeline,
-    bind_group: wgpu::BindGroup,
-    screen_uniform: wgpu::Buffer,
-    texture: wgpu::Texture,
-    instances: wgpu::Buffer,
-    quads: Vec<Quad>,
-    shelves: Shelves,
-    glyphs: HashMap<char, Option<Glyph>>,
-    font: Font,
+/// Things drawn on top of the text, which never reach the shell.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Overlay {
+    pub focused: bool,
+    pub hovered: Option<Button>,
+    /// Show where the view is in the history.
+    pub scroll_marker: bool,
+    /// A 1px window border, for systems that do not draw one.
+    pub border: Option<u32>,
+}
+
+pub struct Painter {
+    fonts: Fonts,
+    glyphs: HashMap<(char, bool, bool), Option<Glyph>>,
+    shapes: HashMap<char, Option<Vec<u8>>>,
+    chrome: Chrome,
     scale: f32,
-    cell: CellMetrics,
+    cell_width: i32,
+    cell_height: i32,
+    baseline: i32,
+    /// What is on screen now, to find what changed.
+    shown: Vec<Cell>,
+    shown_cols: usize,
+    shown_size: (u32, u32),
+    shown_cursor: Option<(usize, usize)>,
+    shown_overlay: Overlay,
+    shown_scroll: (usize, usize),
 }
 
-impl Renderer {
-    pub fn new(
-        target: impl Into<SurfaceTarget<'static>>,
-        width: u32,
-        height: u32,
-        scale: f64,
-    ) -> Result<Self, Box<dyn std::error::Error>> {
-        let font = Font::load_system()?;
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
-        let surface = instance.create_surface(target)?;
-        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-            power_preference: wgpu::PowerPreference::LowPower,
-            compatible_surface: Some(&surface),
-            ..Default::default()
-        }))?;
-        let (device, queue) =
-            pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-                required_limits:
-                    wgpu::Limits::downlevel_defaults().using_resolution(adapter.limits()),
-                memory_hints: wgpu::MemoryHints::MemoryUsage,
-                ..Default::default()
-            }))?;
-
-        let mut config = surface
-            .get_default_config(&adapter, width.max(1), height.max(1))
-            .ok_or("the graphics adapter cannot draw on this window")?;
-        // Colors are written as they are, without gamma conversion.
-        let formats = surface.get_capabilities(&adapter).formats;
-        if let Some(format) = formats.into_iter().find(|format| !format.is_srgb()) {
-            config.format = format;
-        }
-        config.present_mode = wgpu::PresentMode::AutoVsync;
-        config.desired_maximum_frame_latency = 1;
-        surface.configure(&device, &config);
-
-        let texture = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("glyph atlas"),
-            size: wgpu::Extent3d {
-                width: ATLAS_SIZE,
-                height: ATLAS_SIZE,
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::R8Unorm,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-            view_formats: &[],
-        });
-        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
-        let sampler = device.create_sampler(&wgpu::SamplerDescriptor::default());
-        let screen_uniform = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("screen size"),
-            size: 16,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-
-        let shader = device.create_shader_module(wgpu::include_wgsl!("text.wgsl"));
-        let attributes = wgpu::vertex_attr_array![
-            0 => Float32x2, 1 => Float32x2, 2 => Float32x2, 3 => Float32x2, 4 => Float32x4
-        ];
-        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("text"),
-            layout: None,
-            vertex: wgpu::VertexState {
-                module: &shader,
-                entry_point: Some("vs"),
-                compilation_options: Default::default(),
-                buffers: &[Some(wgpu::VertexBufferLayout {
-                    array_stride: size_of::<Quad>() as u64,
-                    step_mode: wgpu::VertexStepMode::Instance,
-                    attributes: &attributes,
-                })],
-            },
-            primitive: wgpu::PrimitiveState {
-                topology: wgpu::PrimitiveTopology::TriangleStrip,
-                ..Default::default()
-            },
-            depth_stencil: None,
-            multisample: Default::default(),
-            fragment: Some(wgpu::FragmentState {
-                module: &shader,
-                entry_point: Some("fs"),
-                compilation_options: Default::default(),
-                targets: &[Some(wgpu::ColorTargetState {
-                    format: config.format,
-                    blend: Some(wgpu::BlendState::ALPHA_BLENDING),
-                    write_mask: wgpu::ColorWrites::ALL,
-                })],
-            }),
-            multiview_mask: None,
-            cache: None,
-        });
-        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("text"),
-            layout: &pipeline.get_bind_group_layout(0),
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: screen_uniform.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: wgpu::BindingResource::TextureView(&view),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 2,
-                    resource: wgpu::BindingResource::Sampler(&sampler),
-                },
-            ],
-        });
-        let instances = instance_buffer(&device, 2048);
-
-        let scale = scale as f32;
-        let cell = font.cell_metrics(FONT_SIZE * scale);
-        let mut renderer = Self {
-            surface,
-            device,
-            queue,
-            config,
-            pipeline,
-            bind_group,
-            screen_uniform,
-            texture,
-            instances,
-            quads: Vec::new(),
-            shelves: Shelves::default(),
+impl Painter {
+    pub fn new(scale: f64, chrome: Chrome) -> Result<Self, String> {
+        let mut painter = Self {
+            fonts: Fonts::load()?,
             glyphs: HashMap::new(),
-            font,
-            scale,
-            cell,
+            shapes: HashMap::new(),
+            chrome,
+            scale: 1.0,
+            cell_width: 1,
+            cell_height: 1,
+            baseline: 0,
+            shown: Vec::new(),
+            shown_cols: 0,
+            shown_size: (0, 0),
+            shown_cursor: None,
+            shown_overlay: Overlay::default(),
+            shown_scroll: (0, 0),
         };
-        renderer.reset_atlas();
-        renderer.write_screen_size();
-        Ok(renderer)
-    }
-
-    /// Size of one cell in pixels.
-    pub fn cell_size(&self) -> (u16, u16) {
-        (self.cell.width as u16, self.cell.height as u16)
-    }
-
-    /// How many columns and rows fit in the window.
-    pub fn grid_size(&self) -> (u16, u16) {
-        let padding = 2.0 * PADDING * self.scale;
-        let cols = (self.config.width as f32 - padding) / self.cell.width as f32;
-        let rows = (self.config.height as f32 - padding) / self.cell.height as f32;
-        ((cols as u16).max(2), (rows as u16).max(1))
-    }
-
-    pub fn resize(&mut self, width: u32, height: u32) {
-        if width == 0 || height == 0 {
-            return;
-        }
-        self.config.width = width;
-        self.config.height = height;
-        self.surface.configure(&self.device, &self.config);
-        self.write_screen_size();
+        painter.set_scale(scale);
+        Ok(painter)
     }
 
     pub fn set_scale(&mut self, scale: f64) {
         self.scale = scale as f32;
-        self.cell = self.font.cell_metrics(FONT_SIZE * self.scale);
-        self.reset_atlas();
-    }
-
-    fn write_screen_size(&self) {
-        let data = [
-            self.config.width as f32,
-            self.config.height as f32,
-            ATLAS_SIZE as f32,
-            ATLAS_SIZE as f32,
-        ];
-        self.queue
-            .write_buffer(&self.screen_uniform, 0, bytemuck::cast_slice(&data));
-    }
-
-    /// Forgets every glyph. The pixel at (0, 0) stays white, for solid rectangles.
-    fn reset_atlas(&mut self) {
+        let px = FONT_SIZE * self.scale;
+        let metrics = self.fonts.metrics(px);
+        let natural = metrics.ascent + metrics.descent;
+        self.cell_width = metrics.advance.round().max(1.0) as i32;
+        self.cell_height = (px * LINE_HEIGHT).max(natural).round().max(1.0) as i32;
+        self.baseline = ((self.cell_height as f32 - natural) / 2.0 + metrics.ascent).round() as i32;
         self.glyphs.clear();
-        self.shelves = Shelves::default();
-        if let Some(spot) = self.shelves.place(1, 1) {
-            self.upload(spot, 1, 1, &[255]);
-        }
+        self.shapes.clear();
+        self.invalidate();
     }
 
-    fn upload(&self, (x, y): (u32, u32), width: u32, height: u32, pixels: &[u8]) {
-        self.queue.write_texture(
-            wgpu::TexelCopyTextureInfo {
-                texture: &self.texture,
-                mip_level: 0,
-                origin: wgpu::Origin3d { x, y, z: 0 },
-                aspect: wgpu::TextureAspect::All,
-            },
-            pixels,
-            wgpu::TexelCopyBufferLayout {
-                offset: 0,
-                bytes_per_row: Some(width),
-                rows_per_image: Some(height),
-            },
-            wgpu::Extent3d {
-                width,
-                height,
-                depth_or_array_layers: 1,
-            },
-        );
+    /// Forces the next [`Painter::paint`] to draw everything.
+    pub fn invalidate(&mut self) {
+        self.shown.clear();
     }
 
-    fn glyph(&mut self, c: char) -> Result<Option<Glyph>, AtlasFull> {
-        if let Some(glyph) = self.glyphs.get(&c) {
-            return Ok(*glyph);
-        }
-        let glyph = match self.font.rasterize(c, FONT_SIZE * self.scale) {
-            Some((placement, pixels)) => {
-                let (width, height) = (placement.width, placement.height);
-                let spot = self.shelves.place(width, height).ok_or(AtlasFull)?;
-                self.upload(spot, width, height, &pixels);
-                Some(Glyph {
-                    uv: [spot.0 as f32, spot.1 as f32],
-                    size: [width as f32, height as f32],
-                    left: placement.left,
-                    top: placement.top,
-                })
-            }
-            None => None,
+    fn scaled(&self, logical: f32) -> i32 {
+        (logical * self.scale).round() as i32
+    }
+
+    pub fn cell_size(&self) -> (u16, u16) {
+        (self.cell_width as u16, self.cell_height as u16)
+    }
+
+    /// Height of the strip above the text, used to move the window.
+    pub fn top_padding(&self) -> i32 {
+        self.scaled(PADDING_TOP)
+    }
+
+    /// Window size, in pixels, that fits exactly this many columns and rows.
+    pub fn window_size(&self, cols: u16, rows: u16) -> (u32, u32) {
+        let width = i32::from(cols) * self.cell_width + 2 * self.scaled(PADDING_SIDE);
+        let height = i32::from(rows) * self.cell_height
+            + self.scaled(PADDING_TOP)
+            + self.scaled(PADDING_BOTTOM);
+        (width as u32, height as u32)
+    }
+
+    /// Columns and rows that fit in a window.
+    pub fn grid_size(&self, width: u32, height: u32) -> (u16, u16) {
+        let cols = (width as i32 - 2 * self.scaled(PADDING_SIDE)) / self.cell_width;
+        let rows = (height as i32 - self.scaled(PADDING_TOP) - self.scaled(PADDING_BOTTOM))
+            / self.cell_height;
+        (
+            cols.clamp(2, i32::from(u16::MAX)) as u16,
+            rows.clamp(1, i32::from(u16::MAX)) as u16,
+        )
+    }
+
+    /// Column, row and "right half" under a pixel, clamped to the grid.
+    pub fn cell_at(&self, x: f64, y: f64, cols: usize, rows: usize) -> (usize, usize, bool) {
+        let x = x as i32 - self.scaled(PADDING_SIDE);
+        let y = y as i32 - self.scaled(PADDING_TOP);
+        let col = (x / self.cell_width).clamp(0, cols.saturating_sub(1) as i32);
+        let row = (y / self.cell_height).clamp(0, rows.saturating_sub(1) as i32);
+        let right_half = x - col * self.cell_width >= self.cell_width / 2;
+        (col as usize, row as usize, right_half)
+    }
+
+    fn dot_center(&self, button: Button, width: u32) -> (f32, f32) {
+        let from_right = match button {
+            Button::Close => 0.0,
+            Button::Maximize => 1.0,
+            Button::Minimize => 2.0,
         };
-        self.glyphs.insert(c, glyph);
-        Ok(glyph)
+        let x = width as f32 - (DOT_RIGHT + DOT_RADIUS + from_right * DOT_SPACING) * self.scale;
+        (x, DOT_CENTER_Y * self.scale)
     }
 
-    fn build_quads(&mut self, frame: &Frame) -> Result<(), AtlasFull> {
-        self.quads.clear();
-        let padding = (PADDING * self.scale).round();
-        let (width, height) = (self.cell.width as f32, self.cell.height as f32);
-        let origin =
-            |col: usize, row: usize| [padding + col as f32 * width, padding + row as f32 * height];
+    /// The window button under a pixel.
+    pub fn button_at(&self, x: f64, y: f64, width: u32) -> Option<Button> {
+        let reach = DOT_SPACING / 2.0 * self.scale;
+        BUTTONS.into_iter().find(|button| {
+            let (cx, cy) = self.dot_center(*button, width);
+            (x as f32 - cx).abs() <= reach && (y as f32 - cy).abs() <= reach
+        })
+    }
 
-        if let Some((col, row)) = frame.cursor {
-            self.quads.push(Quad {
-                pos: origin(col, row),
-                size: [width, height],
-                uv_pos: [0.5, 0.5],
-                uv_size: [0.0, 0.0],
-                color: CURSOR,
-            });
+    fn cell_rect(&self, col: usize, row: usize, cells: usize) -> Rect {
+        Rect::new(
+            self.scaled(PADDING_SIDE) + col as i32 * self.cell_width,
+            self.scaled(PADDING_TOP) + row as i32 * self.cell_height,
+            cells as i32 * self.cell_width,
+            self.cell_height,
+        )
+    }
+
+    fn glyph(&mut self, c: char, bold: bool, italic: bool) -> Option<&Glyph> {
+        // Keeps memory bounded when a program prints a huge variety of characters.
+        if self.glyphs.len() > 4096 {
+            self.glyphs.clear();
+        }
+        let px = FONT_SIZE * self.scale;
+        let fonts = &mut self.fonts;
+        self.glyphs
+            .entry((c, bold, italic))
+            .or_insert_with(|| fonts.rasterize(c, bold, italic, px))
+            .as_ref()
+    }
+
+    fn paint_character(
+        &mut self,
+        canvas: &mut Canvas,
+        cell: Cell,
+        col: usize,
+        row: usize,
+        color: u32,
+    ) {
+        let wide = cell.style & style::WIDE != 0;
+        let area = self.cell_rect(col, row, if wide { 2 } else { 1 });
+
+        if cell.c != ' ' {
+            let (width, height) = (area.width as u32, area.height as u32);
+            let shape = self
+                .shapes
+                .entry(cell.c)
+                .or_insert_with(|| builtin::draw(cell.c, width, height));
+            if let Some(mask) = shape {
+                canvas.mask(area, mask, color);
+            } else {
+                let (x, baseline) = (area.x, area.y + self.baseline);
+                let bold = cell.style & style::BOLD != 0;
+                let italic = cell.style & style::ITALIC != 0;
+                if let Some(glyph) = self.glyph(cell.c, bold, italic) {
+                    let at = Rect::new(
+                        x + glyph.left,
+                        baseline - glyph.top,
+                        glyph.width as i32,
+                        glyph.height as i32,
+                    );
+                    canvas.mask(at, &glyph.data, color);
+                }
+            }
         }
 
-        for (index, &c) in frame.cells.iter().enumerate() {
-            if c == ' ' {
-                continue;
+        let thickness = self.scaled(1.0).max(1);
+        if cell.style & style::UNDERLINE != 0 {
+            let y = (area.y + self.baseline + 2 * thickness).min(area.y + area.height - thickness);
+            canvas.fill(Rect::new(area.x, y, area.width, thickness), color);
+        }
+        if cell.style & style::STRIKEOUT != 0 {
+            let y = area.y + area.height / 2;
+            canvas.fill(Rect::new(area.x, y, area.width, thickness), color);
+        }
+    }
+
+    /// Repaints columns `first..=last` of one row and returns the area touched.
+    fn paint_span(
+        &mut self,
+        canvas: &mut Canvas,
+        screen: &Screen,
+        overlay: Overlay,
+        row: usize,
+        first: usize,
+        last: usize,
+    ) -> Rect {
+        let area = self.cell_rect(first, row, last - first + 1);
+        canvas.set_clip(area);
+        let line = &screen.cells[row * screen.cols..(row + 1) * screen.cols];
+        let cursor = screen
+            .cursor
+            .filter(|(_, cursor_row)| *cursor_row == row)
+            .map(|(col, _)| col);
+
+        for (col, cell) in line.iter().enumerate().take(last + 1).skip(first) {
+            canvas.fill(self.cell_rect(col, row, 1), cell.bg);
+        }
+        if let Some(col) = cursor {
+            let wide = line[col].style & style::WIDE != 0;
+            let block = self.cell_rect(col, row, if wide { 2 } else { 1 });
+            if overlay.focused {
+                canvas.fill(block, self.chrome.cursor);
+            } else {
+                // Outline only while the window is not focused.
+                let t = self.scaled(1.0).max(1);
+                for edge in [
+                    Rect::new(block.x, block.y, block.width, t),
+                    Rect::new(block.x, block.y + block.height - t, block.width, t),
+                    Rect::new(block.x, block.y, t, block.height),
+                    Rect::new(block.x + block.width - t, block.y, t, block.height),
+                ] {
+                    canvas.fill(edge, self.chrome.cursor);
+                }
             }
-            let (col, row) = (index % frame.cols, index / frame.cols);
-            let Some(glyph) = self.glyph(c)? else {
-                continue;
+        }
+
+        // One column of margin on each side, for glyphs that spill over their cell.
+        let from = first.saturating_sub(1);
+        let to = (last + 1).min(screen.cols - 1);
+        for (col, &cell) in line.iter().enumerate().take(to + 1).skip(from) {
+            let color = if overlay.focused && cursor == Some(col) {
+                self.chrome.background
+            } else {
+                cell.fg
             };
-            let [x, y] = origin(col, row);
-            self.quads.push(Quad {
-                pos: [
-                    x + glyph.left as f32,
-                    y + (self.cell.baseline - glyph.top) as f32,
-                ],
-                size: glyph.size,
-                uv_pos: glyph.uv,
-                uv_size: glyph.size,
-                color: if frame.cursor == Some((col, row)) {
-                    BACKGROUND
-                } else {
-                    FOREGROUND
-                },
-            });
+            self.paint_character(canvas, cell, col, row, color);
         }
-        Ok(())
+        area
     }
 
-    /// Draws one frame. Returns `false` when the caller should ask for another redraw.
-    pub fn draw(&mut self, frame: &Frame) -> bool {
-        if self.build_quads(frame).is_err() {
-            self.reset_atlas();
-            // With an empty atlas, one screen of text fits.
-            let _ = self.build_quads(frame);
+    fn paint_buttons(&mut self, canvas: &mut Canvas, width: u32, overlay: Overlay) -> Rect {
+        let left = self.dot_center(Button::Minimize, width).0 - DOT_RADIUS * self.scale;
+        let area = Rect::new(
+            left as i32 - 1,
+            0,
+            width as i32 - left as i32 + 1,
+            self.scaled(PADDING_TOP),
+        );
+        canvas.set_clip(area);
+        canvas.fill(area, self.chrome.background);
+        for button in BUTTONS {
+            let color = if overlay.hovered == Some(button) {
+                match button {
+                    Button::Minimize => self.chrome.minimize,
+                    Button::Maximize => self.chrome.maximize,
+                    Button::Close => self.chrome.close,
+                }
+            } else {
+                self.chrome.dot
+            };
+            let (x, y) = self.dot_center(button, width);
+            canvas.circle(x, y, DOT_RADIUS * self.scale, color);
+        }
+        area
+    }
+
+    /// A thin mark on the right edge showing the position in the history.
+    fn paint_scroll_marker(
+        &mut self,
+        canvas: &mut Canvas,
+        screen: &Screen,
+        width: u32,
+        visible: bool,
+    ) -> Rect {
+        let top = self.scaled(PADDING_TOP);
+        let track = screen.rows as i32 * self.cell_height;
+        let bar = self.scaled(3.0).max(1);
+        let area = Rect::new(width as i32 - 2 * bar, top, bar, track);
+        canvas.set_clip(area);
+        canvas.fill(area, self.chrome.background);
+        if visible && screen.history > 0 {
+            let total = (screen.history + screen.rows) as i32;
+            let length = (track * screen.rows as i32 / total).max(self.scaled(12.0));
+            let before = (screen.history - screen.scrolled.min(screen.history)) as i32;
+            let offset = (track - length) * before / screen.history as i32;
+            // 40% opacity.
+            let color = mix(self.chrome.scroll_marker, self.chrome.background, 102);
+            canvas.fill(Rect::new(area.x, top + offset, bar, length), color);
+        }
+        area
+    }
+
+    /// Updates `pixels` to show `screen`. Pushes the areas that changed into `damage`.
+    ///
+    /// Pass `keep = false` when `pixels` does not hold the previous frame.
+    pub fn paint(
+        &mut self,
+        pixels: &mut [u32],
+        (width, height): (u32, u32),
+        screen: &Screen,
+        overlay: Overlay,
+        keep: bool,
+        damage: &mut Vec<Rect>,
+    ) {
+        damage.clear();
+        if screen.cols == 0 || screen.rows == 0 {
+            return;
+        }
+        let full = !keep
+            || self.shown.len() != screen.cells.len()
+            || self.shown_cols != screen.cols
+            || self.shown_size != (width, height);
+        let mut canvas = Canvas::new(pixels, width, height);
+        let focus_changed = self.shown_overlay.focused != overlay.focused;
+
+        if full {
+            let bounds = canvas.bounds();
+            canvas.fill(bounds, self.chrome.background);
+            damage.push(bounds);
         }
 
-        let bytes: &[u8] = bytemuck::cast_slice(&self.quads);
-        if bytes.len() as u64 > self.instances.size() {
-            let capacity = self.quads.len().next_power_of_two();
-            self.instances = instance_buffer(&self.device, capacity);
-        }
-        self.queue.write_buffer(&self.instances, 0, bytes);
-
-        let (output, suboptimal) = match self.surface.get_current_texture() {
-            wgpu::CurrentSurfaceTexture::Success(output) => (output, false),
-            wgpu::CurrentSurfaceTexture::Suboptimal(output) => (output, true),
-            wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
-                self.surface.configure(&self.device, &self.config);
-                return false;
+        for row in 0..screen.rows {
+            let start = row * screen.cols;
+            let line = &screen.cells[start..start + screen.cols];
+            let (mut first, mut last) = (screen.cols, 0);
+            if full {
+                (first, last) = (0, screen.cols - 1);
+            } else {
+                for (col, cell) in line.iter().enumerate() {
+                    if self.shown[start + col] != *cell {
+                        first = first.min(col);
+                        last = last.max(col);
+                    }
+                }
+                // The cursor leaving, arriving or changing shape.
+                let cursor_changed = self.shown_cursor != screen.cursor || focus_changed;
+                if cursor_changed {
+                    for (col, _) in [self.shown_cursor, screen.cursor]
+                        .into_iter()
+                        .flatten()
+                        .filter(|(_, cursor_row)| *cursor_row == row)
+                    {
+                        let col = col.min(screen.cols - 1);
+                        first = first.min(col);
+                        last = last.max((col + 1).min(screen.cols - 1));
+                    }
+                }
             }
-            // Hidden or busy: the next real event draws again.
-            _ => return true,
-        };
+            if first <= last {
+                // Include the neighbors, where spilled pixels may remain.
+                let first = first.saturating_sub(1);
+                let last = (last + 1).min(screen.cols - 1);
+                let area = self.paint_span(&mut canvas, screen, overlay, row, first, last);
+                if !full {
+                    damage.push(area);
+                }
+            }
+        }
 
-        let view = output
-            .texture
-            .create_view(&wgpu::TextureViewDescriptor::default());
-        let mut encoder = self
-            .device
-            .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        let buttons = full
+            || self.shown_overlay.hovered != overlay.hovered
+            || self.shown_overlay.border != overlay.border;
+        if buttons {
+            let area = self.paint_buttons(&mut canvas, width, overlay);
+            if !full {
+                damage.push(area);
+            }
+        }
+        // The buttons are painted over the corner, so the border always goes after them.
+        if buttons {
+            let bounds = canvas.bounds();
+            let color = overlay.border.unwrap_or(self.chrome.background);
+            let t = self.scaled(1.0).max(1);
+            canvas.set_clip(bounds);
+            for edge in [
+                Rect::new(0, 0, bounds.width, t),
+                Rect::new(0, bounds.height - t, bounds.width, t),
+                Rect::new(0, 0, t, bounds.height),
+                Rect::new(bounds.width - t, 0, t, bounds.height),
+            ] {
+                canvas.fill(edge, color);
+                if !full {
+                    damage.push(edge);
+                }
+            }
+        }
+        let position = (screen.scrolled, screen.history);
+        if full
+            || self.shown_overlay.scroll_marker != overlay.scroll_marker
+            || (overlay.scroll_marker && self.shown_scroll != position)
         {
-            let [r, g, b, a] = BACKGROUND.map(f64::from);
-            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("text"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &view,
-                    depth_slice: None,
-                    resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color { r, g, b, a }),
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
-                ..Default::default()
-            });
-            pass.set_pipeline(&self.pipeline);
-            pass.set_bind_group(0, &self.bind_group, &[]);
-            pass.set_vertex_buffer(0, self.instances.slice(..));
-            pass.draw(0..4, 0..self.quads.len() as u32);
+            let area = self.paint_scroll_marker(&mut canvas, screen, width, overlay.scroll_marker);
+            if !full {
+                damage.push(area);
+            }
         }
-        self.queue.submit([encoder.finish()]);
-        self.queue.present(output);
 
-        if suboptimal {
-            self.surface.configure(&self.device, &self.config);
-        }
-        true
+        self.shown.clone_from(&screen.cells);
+        self.shown_cols = screen.cols;
+        self.shown_size = (width, height);
+        self.shown_cursor = screen.cursor;
+        self.shown_overlay = overlay;
+        self.shown_scroll = position;
     }
-}
-
-fn instance_buffer(device: &wgpu::Device, quads: usize) -> wgpu::Buffer {
-    device.create_buffer(&wgpu::BufferDescriptor {
-        label: Some("quads"),
-        size: (quads * size_of::<Quad>()) as u64,
-        usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
-        mapped_at_creation: false,
-    })
 }

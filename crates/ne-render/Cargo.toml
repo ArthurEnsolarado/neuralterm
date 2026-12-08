@@ -6,14 +6,6 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
-bytemuck.workspace = true
-pollster.workspace = true
+memmap2.workspace = true
+ne-vt.workspace = true
 swash.workspace = true
-wgpu.workspace = true
-
-# So o backend de cada sistema, pra nao carregar o que nao usa.
-[target.'cfg(windows)'.dependencies]
-wgpu = { workspace = true, features = ["dx12"] }
-
-[target.'cfg(unix)'.dependencies]
-wgpu = { workspace = true, features = ["vulkan"] }

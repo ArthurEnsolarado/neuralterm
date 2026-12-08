@@ -1,103 +1,252 @@
-//! Loads a monospaced system font and turns characters into bitmaps.
+//! Finds system fonts and turns characters into grayscale bitmaps.
 
-use std::path::PathBuf;
+use std::fs::File;
+use std::path::{Path, PathBuf};
 
+use memmap2::Mmap;
 use swash::scale::{Render, ScaleContext, Source};
-use swash::zeno::{Format, Placement};
+use swash::zeno::{Angle, Format, Transform};
 use swash::{CacheKey, FontRef};
 
-pub struct Font {
-    data: Vec<u8>,
-    offset: u32,
-    key: CacheKey,
-    context: ScaleContext,
-}
+/// Families tried in order: regular, bold, italic and bold italic file names.
+#[cfg(windows)]
+const FAMILIES: &[[&str; 4]] = &[
+    [
+        "JetBrainsMono-Regular.ttf",
+        "JetBrainsMono-Bold.ttf",
+        "JetBrainsMono-Italic.ttf",
+        "JetBrainsMono-BoldItalic.ttf",
+    ],
+    ["CascadiaMono.ttf", "", "CascadiaMonoItalic.ttf", ""],
+    [
+        "consola.ttf",
+        "consolab.ttf",
+        "consolai.ttf",
+        "consolaz.ttf",
+    ],
+    ["cour.ttf", "courbd.ttf", "couri.ttf", "courbi.ttf"],
+];
 
-#[derive(Debug, Clone, Copy)]
-pub struct CellMetrics {
-    pub width: u32,
-    pub height: u32,
-    /// Distance from the top of the cell to the text baseline.
-    pub baseline: i32,
-}
+#[cfg(not(windows))]
+const FAMILIES: &[[&str; 4]] = &[
+    [
+        "JetBrainsMono-Regular.ttf",
+        "JetBrainsMono-Bold.ttf",
+        "JetBrainsMono-Italic.ttf",
+        "JetBrainsMono-BoldItalic.ttf",
+    ],
+    [
+        "DejaVuSansMono.ttf",
+        "DejaVuSansMono-Bold.ttf",
+        "DejaVuSansMono-Oblique.ttf",
+        "DejaVuSansMono-BoldOblique.ttf",
+    ],
+    [
+        "LiberationMono-Regular.ttf",
+        "LiberationMono-Bold.ttf",
+        "LiberationMono-Italic.ttf",
+        "LiberationMono-BoldItalic.ttf",
+    ],
+];
 
-fn candidates() -> Vec<PathBuf> {
+/// Used only for characters the main family does not have.
+#[cfg(windows)]
+const FALLBACKS: &[&str] = &[
+    "seguisym.ttf",
+    "seguiemj.ttf",
+    "msgothic.ttc",
+    "msyh.ttc",
+    "malgun.ttf",
+];
+
+#[cfg(not(windows))]
+const FALLBACKS: &[&str] = &[
+    "DejaVuSans.ttf",
+    "NotoSansSymbols2-Regular.ttf",
+    "NotoSansCJK-Regular.ttc",
+];
+
+fn folders() -> Vec<PathBuf> {
     #[cfg(windows)]
     {
         let windows = std::env::var_os("WINDIR").unwrap_or_else(|| "C:\\Windows".into());
-        let fonts = PathBuf::from(windows).join("Fonts");
-        ["CascadiaMono.ttf", "consola.ttf", "cour.ttf"]
-            .into_iter()
-            .map(|name| fonts.join(name))
-            .collect()
+        let mut folders = vec![PathBuf::from(windows).join("Fonts")];
+        if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+            folders.push(PathBuf::from(local).join("Microsoft\\Windows\\Fonts"));
+        }
+        folders
     }
     #[cfg(not(windows))]
     {
-        [
-            "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
-            "/usr/share/fonts/TTF/DejaVuSansMono.ttf",
-            "/usr/share/fonts/dejavu-sans-mono-fonts/DejaVuSansMono.ttf",
-            "/usr/share/fonts/truetype/liberation/LiberationMono-Regular.ttf",
+        let mut folders: Vec<PathBuf> = [
+            "/usr/share/fonts/truetype/jetbrains-mono",
+            "/usr/share/fonts/truetype/dejavu",
+            "/usr/share/fonts/truetype/liberation",
+            "/usr/share/fonts/truetype/noto",
+            "/usr/share/fonts/opentype/noto",
+            "/usr/share/fonts/TTF",
+            "/usr/share/fonts/noto",
+            "/usr/share/fonts/dejavu-sans-mono-fonts",
         ]
         .into_iter()
         .map(PathBuf::from)
-        .collect()
+        .collect();
+        if let Some(home) = std::env::var_os("HOME") {
+            folders.push(PathBuf::from(home).join(".local/share/fonts"));
+        }
+        folders
     }
 }
 
-impl Font {
-    pub fn load_system() -> Result<Self, String> {
-        for path in candidates() {
-            let Ok(data) = std::fs::read(&path) else {
+/// A font file mapped into memory, so only the parts used take RAM.
+struct Face {
+    data: Mmap,
+    offset: u32,
+    key: CacheKey,
+}
+
+impl Face {
+    fn open(path: &Path) -> Option<Self> {
+        let file = File::open(path).ok()?;
+        // SAFETY: system font files are not rewritten while the terminal runs.
+        let data = unsafe { Mmap::map(&file) }.ok()?;
+        let (offset, key) = {
+            let font = FontRef::from_index(&data, 0)?;
+            (font.offset, font.key)
+        };
+        Some(Self { data, offset, key })
+    }
+
+    fn find(name: &str) -> Option<Self> {
+        if name.is_empty() {
+            return None;
+        }
+        folders()
+            .iter()
+            .find_map(|folder| Self::open(&folder.join(name)))
+    }
+
+    fn font(&self) -> FontRef<'_> {
+        FontRef {
+            data: &self.data,
+            offset: self.offset,
+            key: self.key,
+        }
+    }
+}
+
+/// A character bitmap, positioned from the left edge and the baseline.
+#[derive(Debug)]
+pub struct Glyph {
+    pub left: i32,
+    pub top: i32,
+    pub width: u32,
+    pub height: u32,
+    pub data: Vec<u8>,
+}
+
+/// Measures of the main font at a given size, in pixels.
+#[derive(Debug, Clone, Copy)]
+pub struct Metrics {
+    pub advance: f32,
+    pub ascent: f32,
+    pub descent: f32,
+}
+
+pub struct Fonts {
+    regular: Face,
+    bold: Option<Face>,
+    italic: Option<Face>,
+    bold_italic: Option<Face>,
+    /// Opened the first time a character needs them.
+    fallbacks: Vec<Option<Option<Face>>>,
+    context: ScaleContext,
+}
+
+impl Fonts {
+    pub fn load() -> Result<Self, String> {
+        for [regular, bold, italic, bold_italic] in FAMILIES {
+            let Some(regular) = Face::find(regular) else {
                 continue;
             };
-            let Some(font) = FontRef::from_index(&data, 0) else {
-                continue;
-            };
-            let (offset, key) = (font.offset, font.key);
             return Ok(Self {
-                data,
-                offset,
-                key,
+                regular,
+                bold: Face::find(bold),
+                italic: Face::find(italic),
+                bold_italic: Face::find(bold_italic),
+                fallbacks: FALLBACKS.iter().map(|_| None).collect(),
                 context: ScaleContext::new(),
             });
         }
         Err("no monospaced system font found".to_owned())
     }
 
-    pub fn cell_metrics(&self, px: f32) -> CellMetrics {
-        let font = FontRef {
-            data: &self.data,
-            offset: self.offset,
-            key: self.key,
-        };
+    pub fn metrics(&self, px: f32) -> Metrics {
+        let font = self.regular.font();
         let metrics = font.metrics(&[]).scale(px);
-        let advance = font
-            .glyph_metrics(&[])
-            .scale(px)
-            .advance_width(font.charmap().map('M'));
-        CellMetrics {
-            width: advance.round().max(1.0) as u32,
-            height: (metrics.ascent + metrics.descent + metrics.leading)
-                .ceil()
-                .max(1.0) as u32,
-            baseline: metrics.ascent.round() as i32,
+        Metrics {
+            advance: font
+                .glyph_metrics(&[])
+                .scale(px)
+                .advance_width(font.charmap().map('M')),
+            ascent: metrics.ascent,
+            descent: metrics.descent,
         }
     }
 
-    /// Grayscale bitmap of `c`. `None` for characters with nothing to draw.
-    pub fn rasterize(&mut self, c: char, px: f32) -> Option<(Placement, Vec<u8>)> {
-        let font = FontRef {
-            data: &self.data,
-            offset: self.offset,
-            key: self.key,
+    /// Bitmap of `c`, or `None` for characters with nothing to draw.
+    pub fn rasterize(&mut self, c: char, bold: bool, italic: bool, px: f32) -> Option<Glyph> {
+        let styled = match (bold, italic) {
+            (true, true) => self.bold_italic.as_ref(),
+            (true, false) => self.bold.as_ref(),
+            (false, true) => self.italic.as_ref(),
+            (false, false) => None,
         };
+        let has = |face: &Face| face.font().charmap().map(c) != 0;
+
+        // The styled face, then the regular one, then the first fallback that knows it.
+        let (face, fake_bold, fake_italic) = if let Some(face) = styled.filter(|face| has(face)) {
+            (face, false, false)
+        } else if has(&self.regular) {
+            (&self.regular, bold, italic)
+        } else {
+            let mut found = None;
+            for (index, name) in FALLBACKS.iter().enumerate() {
+                let face = self.fallbacks[index].get_or_insert_with(|| Face::find(name));
+                if face.as_ref().is_some_and(has) {
+                    found = Some(index);
+                    break;
+                }
+            }
+            match found.and_then(|index| self.fallbacks[index].as_ref()?.as_ref()) {
+                Some(face) => (face, false, false),
+                // Nobody has it: the main font's "missing" box.
+                None => (&self.regular, false, false),
+            }
+        };
+
+        let font = face.font();
         let glyph = font.charmap().map(c);
         let mut scaler = self.context.builder(font).size(px).hint(true).build();
-        let image = Render::new(&[Source::Outline])
-            .format(Format::Alpha)
-            .render(&mut scaler, glyph)?;
-        (image.placement.width > 0 && image.placement.height > 0)
-            .then_some((image.placement, image.data))
+        let mut render = Render::new(&[Source::Outline]);
+        render.format(Format::Alpha);
+        if fake_bold {
+            render.embolden(px / 28.0);
+        }
+        if fake_italic {
+            render.transform(Some(Transform::skew(
+                Angle::from_degrees(12.0),
+                Angle::from_degrees(0.0),
+            )));
+        }
+        let image = render.render(&mut scaler, glyph)?;
+        let placement = image.placement;
+        (placement.width > 0 && placement.height > 0).then_some(Glyph {
+            left: placement.left,
+            top: placement.top,
+            width: placement.width,
+            height: placement.height,
+            data: image.data,
+        })
     }
 }

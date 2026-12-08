@@ -11,19 +11,20 @@
 4. Tudo é compilado no seu computador e **juntado num único executável**. Você não instala essas
    bibliotecas separadamente, e elas não deixam serviços rodando.
 
-O programa `neuralterm` é montado com cerca de 110 crates, contando as indiretas e as dele mesmo.
+No Windows, o programa `neuralterm` é montado com cerca de 70 crates, contando as indiretas e as dele mesmo.
 
 ## Dependências diretas
 
 | Crate | Versão | Licença | Quem usa | Papel |
 |---|---|---|---|---|
 | [alacritty_terminal](https://github.com/alacritty/alacritty) | 0.26.0 | Apache-2.0 | ne-pty, ne-vt | Pseudoterminal, interpretador de sequências, grade |
-| [winit](https://github.com/rust-windowing/winit) | 0.30.13 | Apache-2.0 | neuralterm | Janela, teclado, laço de eventos |
-| [wgpu](https://github.com/gfx-rs/wgpu) | 30.0.2 | MIT ou Apache-2.0 | ne-render | Acesso à placa de vídeo (DirectX 12 / Vulkan) |
+| [winit](https://github.com/rust-windowing/winit) | 0.30.13 | Apache-2.0 | neuralterm | Janela, teclado, mouse, laço de eventos |
+| [softbuffer](https://github.com/rust-windowing/softbuffer) | 0.4.8 | MIT ou Apache-2.0 | neuralterm | Coloca um bloco de pixels na janela |
 | [swash](https://github.com/dfrg/swash) | 0.2.10 | Apache-2.0 ou MIT | ne-render | Transforma o contorno da fonte em figura |
+| [memmap2](https://github.com/RazrFalcon/memmap2-rs) | 0.9.12 | MIT ou Apache-2.0 | ne-render | Mapeia os arquivos de fonte na memória |
+| [arboard](https://github.com/1Password/arboard) | 3.7.0 | MIT ou Apache-2.0 | neuralterm | Área de transferência |
+| [windows-sys](https://github.com/microsoft/windows-rs) | 0.61.2 | MIT ou Apache-2.0 | neuralterm (Windows) | Transparência da janela e abrir links |
 | [crossbeam-channel](https://github.com/crossbeam-rs/crossbeam) | 0.5.17 | MIT ou Apache-2.0 | ne-vt | Leva avisos de uma thread pra outra |
-| [pollster](https://github.com/zesterer/pollster) | 1.0.3 | MIT ou Apache-2.0 | ne-render | Espera duas chamadas de preparo da placa |
-| [bytemuck](https://github.com/Lokathor/bytemuck) | 1.25.2 | Zlib, Apache-2.0 ou MIT | ne-render | Converte dados em bytes pra placa com segurança |
 | [sysinfo](https://github.com/GuillaumeGomez/sysinfo) | 0.40.5 | MIT | só ne-bench | Lê memória e CPU de um processo |
 
 ## Como cada uma se comporta
@@ -32,24 +33,35 @@ O programa `neuralterm` é montado com cerca de 110 crates, contando as indireta
 - Cria uma thread "PTY reader" que espera a saída da shell e interpreta.
 - No Windows, cria mais uma thread pra ler e uma pra escrever nos canais do ConPTY, e pede pro
   Windows avisar quando a shell fechar.
-- Guarda a tela e até 10.000 linhas de histórico na memória.
+- Guarda a tela e até 10.000 linhas de histórico na memória, então a memória cresce conforme o histórico enche.
 - No Windows, usa um `conpty.dll` se achar um no caminho de busca de DLLs; se não, usa o
   pseudoconsole do próprio Windows. Não deixe pastas desconhecidas no seu `PATH`.
+- A sequência dela que mexe na área de transferência (OSC 52) fica desligada.
 
 **winit**
-- Roda na thread principal. Com `ControlFlow::Wait`, dorme entre um evento e outro.
+- Roda na thread principal e dorme entre um evento e outro.
 
-**wgpu**
-- Só um tipo de acesso gráfico é compilado em cada sistema, pra não carregar código sem uso.
-- Rodando, carrega o Direct3D do Windows e o driver da placa de vídeo, que ficam dentro do processo
-  do neuralterm e contam na memória dele.
-- Quando há mais de uma placa, pede a de baixo consumo.
+**softbuffer**
+- Entrega ao pintor um bloco de memória do tamanho da janela. No Windows, os retângulos que mudaram são
+  copiados pra tela pelo GDI; no Linux, pelo X11 ou Wayland. O neuralterm não carrega driver de vídeo
+  pra desenhar.
 
 **swash**
-- Roda na CPU, uma vez por letra nova. O resultado fica guardado no atlas.
+- Roda na CPU, uma vez por letra e estilo novos. O resultado fica guardado.
 
-**crossbeam-channel, pollster, bytemuck**
-- Ajudantes pequenos, sem atividade em segundo plano. O `pollster` só age enquanto a janela abre.
+**memmap2**
+- Faz o sistema ler só as partes do arquivo de fonte que são usadas. Fontes reserva só são abertas na
+  primeira vez que uma letra precisa delas.
+
+**arboard**
+- Só age quando você copia ou cola. No Linux com X11, o texto copiado continua disponível enquanto a
+  janela que copiou estiver aberta.
+
+**windows-sys**
+- Só as declarações das funções do Windows, sem código rodando por conta própria.
+
+**crossbeam-channel**
+- Um ajudante pequeno, sem atividade em segundo plano.
 
 **sysinfo**
 - Não faz parte do terminal. Só o medidor usa.
@@ -60,15 +72,14 @@ No Windows, o `neuralterm.exe` depende de:
 
 | De onde | Pra quê |
 |---|---|
-| DLLs básicas do Windows (`kernel32`, `user32`, `gdi32`, `dwmapi`...) | Processo, janela, teclado |
-| `dxgi`, `d3d12`, `d3dcompiler_47` e o driver de vídeo | Desenhar |
+| DLLs básicas do Windows (`kernel32`, `user32`, `gdi32`, `dwmapi`, `shell32`...) | Processo, janela, teclado, desenho |
 | `VCRUNTIME140.dll` e a biblioteca C | Exigidas por programas feitos com o compilador da Microsoft. Se faltar, instale o Visual C++ Redistributable |
 | `conhost.exe` (aberto pelo Windows) | Mantém o pseudoconsole |
-| Uma fonte da pasta `Fonts` do Windows | Texto |
+| Fontes das pastas de fontes do Windows e do usuário | Texto |
 | A sua shell | Executa os comandos |
 
-O neuralterm em si não abre conexão de rede e não instala serviço.
-
+O neuralterm em si não abre conexão de rede e não instala serviço. Ctrl+clique num link entrega o
+endereço pro seu navegador ou programa de e-mail padrão.
 ## Ferramentas
 
 | Ferramenta | O que faz aqui |

@@ -6,4 +6,6 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
+ne-render.workspace = true
+ne-vt.workspace = true
 sysinfo.workspace = true
