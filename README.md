@@ -12,6 +12,21 @@ no Electron, no new shell language.
 
 > Early version. Developed and tested on Windows 11.
 
+## Install
+
+Windows 10 (1809) or newer, 64-bit. Paste this into PowerShell:
+
+```powershell
+irm https://raw.githubusercontent.com/ArthurEnsolarado/neuralterm/main/install.ps1 | iex
+```
+
+It downloads the latest [release](https://github.com/ArthurEnsolarado/neuralterm/releases/latest),
+checks it, and adds neuralterm to the Start menu. No administrator rights, and nothing else to install.
+Run it again to update (with neuralterm closed). Remove it in Windows Settings, under installed apps.
+
+You can also download the zip from the releases page and run `neuralterm.exe` from any folder. The
+programs are not digitally signed, so Windows may warn you about a zip downloaded with a browser.
+
 ## Features
 
 **Terminal**
@@ -76,7 +91,7 @@ no Electron, no new shell language.
 - Transparency is Windows only.
 - Linux is built and tested by CI, but has not been tried on a desktop.
 
-## Build and run
+## Build from source
 
 You need [Rust](https://rustup.rs) (1.95 or newer). On Windows you also need the Visual Studio
 Build Tools with the "Desktop development with C++" workload.

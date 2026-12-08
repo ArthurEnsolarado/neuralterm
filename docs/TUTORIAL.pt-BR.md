@@ -12,6 +12,9 @@ São dois programas diferentes:
 O neuralterm é só o terminal. Os comandos, e quais existem, vêm da shell. Digite `cmd` ou
 `powershell` dentro dele pra trocar.
 
+**Só quer usar?** O [comando de instalação](../README.pt-BR.md#instalar) basta. Os próximos passos são pra
+compilar a partir do código.
+
 ## 2. Instalar as ferramentas
 
 ### Windows
@@ -271,6 +274,20 @@ git push
 
 Cada envio (push) liga o GitHub Actions (`.github/workflows/ci.yml`), que confere o formato, analisa,
 testa e compila no Windows e no Linux. O resultado aparece na aba **Actions** do repositório.
+
+Pra publicar uma versão nova, mude o `version` no `Cargo.toml` da raiz, rode `cargo build`, salve o
+`Cargo.toml` e o `Cargo.lock` num commit, envie, e depois envie uma etiqueta (tag) com o mesmo número:
+
+```sh
+git tag v0.0.2
+```
+
+```sh
+git push origin v0.0.2
+```
+
+A etiqueta liga o `.github/workflows/release.yml`, que testa, monta o zip com `packaging/package.ps1` e
+publica. O comando de instalação sempre pega a última.
 
 ## 7. Medir
 

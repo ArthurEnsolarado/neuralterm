@@ -12,6 +12,22 @@ sem Electron e sem linguagem de shell nova.
 
 > Versão inicial. Desenvolvido e testado no Windows 11.
 
+## Instalar
+
+Windows 10 (1809) ou mais novo, 64 bits. Cole no PowerShell:
+
+```powershell
+irm https://raw.githubusercontent.com/ArthurEnsolarado/neuralterm/main/install.ps1 | iex
+```
+
+Ele baixa a última [versão](https://github.com/ArthurEnsolarado/neuralterm/releases/latest), confere o
+arquivo e coloca o neuralterm no Menu Iniciar. Não pede administrador e não precisa instalar mais nada.
+Rode de novo pra atualizar (com o neuralterm fechado). Pra remover, use "Aplicativos instalados" nas
+Configurações do Windows.
+
+Também dá pra baixar o zip na página de versões e abrir o `neuralterm.exe` de qualquer pasta. Os
+programas não têm assinatura digital, então o Windows pode avisar sobre um zip baixado pelo navegador.
+
 ## O que ele faz
 
 **Terminal**
@@ -76,7 +92,7 @@ sem Electron e sem linguagem de shell nova.
 - Transparência só no Windows.
 - No Linux ele é compilado e testado pelo CI, mas não foi testado numa área de trabalho.
 
-## Compilar e rodar
+## Compilar o código
 
 Você precisa do [Rust](https://rustup.rs) (1.95 ou mais novo). No Windows, precisa também do
 Visual Studio Build Tools com o pacote "Desenvolvimento para desktop com C++".

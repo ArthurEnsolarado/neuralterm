@@ -70,12 +70,12 @@ indirect ones and the project's own. The donut uses no outside library.
 
 ## What the executable takes from the system
 
-On Windows, `neuralterm.exe` relies on:
+Nothing has to be installed besides Windows: Microsoft's C runtime is built into the executables
+(`.cargo/config.toml`). On Windows, `neuralterm.exe` relies on:
 
 | From | What for |
 |---|---|
 | Core Windows DLLs (`kernel32`, `user32`, `gdi32`, `dwmapi`, `shell32`...) | Process, window, input, drawing |
-| `VCRUNTIME140.dll` and the C runtime | Required by programs built with Microsoft's compiler. If it is missing, install the Visual C++ Redistributable |
 | `conhost.exe` (started by Windows) | Runs the pseudoconsole |
 | Fonts from the Windows and user font folders | Text |
 | Registry, read only (`nfetch`) | Graphics adapter and machine model |
@@ -100,7 +100,9 @@ The `$>` icon is `crates/neuralterm/assets/neuralterm.ico`. A short build script
 | Git | Version history; `git push` sends it to GitHub |
 | GitHub Actions | Repeats format, lint, tests and build on Windows and Linux after each push |
 
-No program files are published automatically: GitHub Actions only checks that the code works.
+Programs are published only when a version tag is pushed: GitHub builds them on its own machines and
+attaches the zip and its SHA-256 to a release. The zip carries the licenses of every library inside it
+(`LICENSES.txt`).
 
 ## Release build settings
 

@@ -69,12 +69,12 @@ contando as indiretas e as do próprio projeto. A rosquinha não usa biblioteca 
 
 ## O que o executável pega do sistema
 
-No Windows, o `neuralterm.exe` depende de:
+Não precisa instalar nada além do Windows: a biblioteca C da Microsoft vai dentro dos executáveis
+(`.cargo/config.toml`). No Windows, o `neuralterm.exe` depende de:
 
 | De onde | Pra quê |
 |---|---|
 | DLLs básicas do Windows (`kernel32`, `user32`, `gdi32`, `dwmapi`, `shell32`...) | Processo, janela, teclado, desenho |
-| `VCRUNTIME140.dll` e a biblioteca C | Exigidas por programas feitos com o compilador da Microsoft. Se faltar, instale o Visual C++ Redistributable |
 | `conhost.exe` (aberto pelo Windows) | Mantém o pseudoconsole |
 | Fontes das pastas de fontes do Windows e do usuário | Texto |
 | Registro do Windows, só leitura (`nfetch`) | Placa de vídeo e modelo da máquina |
@@ -100,7 +100,9 @@ extra.
 | Git | Histórico de versões; `git push` envia pro GitHub |
 | GitHub Actions | Repete formato, análise, testes e compilação no Windows e no Linux a cada push |
 
-Nenhum programa pronto é publicado automaticamente: o GitHub Actions só confere se o código funciona.
+Programas prontos só são publicados quando uma etiqueta de versão é enviada: o GitHub compila nas
+máquinas dele e anexa o zip e o SHA-256 a uma versão (release). O zip leva as licenças de todas as
+bibliotecas que estão dentro dele (`LICENSES.txt`).
 
 ## Ajustes da versão final
 

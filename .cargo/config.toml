@@ -1,0 +1,4 @@
+# Puts Microsoft's C runtime inside the executables, so that a computer needs
+# nothing installed besides Windows.
+[target.'cfg(all(windows, target_env = "msvc"))']
+rustflags = ["-C", "target-feature=+crt-static"]

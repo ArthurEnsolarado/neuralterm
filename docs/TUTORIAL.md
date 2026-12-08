@@ -12,6 +12,9 @@ Two different programs are involved:
 neuralterm is only the terminal. Your commands, and which ones exist, come from the shell. Type `cmd`
 or `powershell` inside it to switch.
 
+**Only want to use it?** The [install command](../README.md#install) is all you need. The next steps are
+for building it from the source code.
+
 ## 2. Install the tools
 
 ### Windows
@@ -273,6 +276,20 @@ git push
 
 Every push starts GitHub Actions (`.github/workflows/ci.yml`), which formats, lints, tests and
 builds on Windows and Linux. The results are in the repository's **Actions** tab.
+
+To publish a new version, change `version` in the root `Cargo.toml`, run `cargo build`, commit both
+`Cargo.toml` and `Cargo.lock`, push, and then push a tag with that number:
+
+```sh
+git tag v0.0.2
+```
+
+```sh
+git push origin v0.0.2
+```
+
+The tag starts `.github/workflows/release.yml`, which tests, builds the zip with
+`packaging/package.ps1` and publishes it. The install command always takes the latest one.
 
 ## 7. Measure it
 
