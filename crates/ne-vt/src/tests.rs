@@ -128,3 +128,89 @@ fn hyperlinks_are_underlined_and_readable() {
     assert_eq!(view::link_at(&term, 6, 0), None);
     assert_eq!(screen(&term).cells[0].style, style::UNDERLINE);
 }
+
+fn resized(term: &mut Term<VoidListener>, cols: u16, rows: u16) {
+    let size = Size {
+        cols,
+        rows,
+        cell_width: 8,
+        cell_height: 16,
+    };
+    resize::keeping_top(term, Dims(size));
+}
+
+fn oldest_row(term: &mut Term<VoidListener>) -> String {
+    view::scroll(term, Scroll::Top);
+    let text = screen(term).row_text(0);
+    view::scroll(term, Scroll::Bottom);
+    text
+}
+
+#[test]
+fn a_taller_window_keeps_the_history_out_of_the_way() {
+    let mut term = term(b"1\r\n2\r\n3\r\n4\r\n5\r\n6");
+    resized(&mut term, 20, 6);
+    assert_eq!(screen(&term).row_text(0), "3");
+    assert_eq!(screen(&term).history, 2);
+    assert_eq!(screen(&term).cursor, Some((1, 3)));
+    // What ConPTY sends next: its own screen, blank at the bottom.
+    feed(
+        &mut term,
+        b"\x1b[H3\x1b[K\r\n4\x1b[K\r\n5\x1b[K\r\n6\x1b[K\r\n\x1b[K\r\n\x1b[K\x1b[4;2H",
+    );
+    assert_eq!(oldest_row(&mut term), "1");
+}
+
+#[test]
+fn shorter_then_taller_loses_nothing() {
+    let mut term = term(b"1\r\n2\r\n3\r\n$");
+    resized(&mut term, 20, 2);
+    resized(&mut term, 20, 4);
+    assert_eq!(screen(&term).row_text(0), "3");
+    assert_eq!(screen(&term).row_text(1), "$");
+    assert_eq!(oldest_row(&mut term), "1");
+}
+
+#[test]
+fn a_wider_window_never_draws_over_a_line_cut_by_the_top() {
+    // 30 characters take two rows of 20, and one row of 40. The screen starts
+    // halfway through the first long line.
+    let long = "x".repeat(30);
+    let mut term = term(format!("old\r\n{long}\r\n{long}\r\n$").as_bytes());
+    assert_eq!(screen(&term).history, 2);
+    resized(&mut term, 40, 4);
+    assert_eq!(screen(&term).history, 2);
+    // ConPTY only has the second half of that line, and draws it at the top.
+    let redraw = format!(
+        "\x1b[H{}\x1b[K\r\n{long}\x1b[K\r\n$\x1b[K\r\n\x1b[K",
+        "x".repeat(10)
+    );
+    feed(&mut term, redraw.as_bytes());
+    assert_eq!(oldest_row(&mut term), "old");
+    view::scroll(&mut term, Scroll::Top);
+    assert_eq!(
+        screen(&term).row_text(1),
+        long,
+        "the whole line is still there"
+    );
+}
+
+#[test]
+fn a_wider_window_keeps_whole_lines_where_they_were() {
+    // Here the screen starts at the beginning of a line.
+    let long = "x".repeat(30);
+    let mut term = term(format!("old\r\n{long}\r\n$").as_bytes());
+    assert_eq!(screen(&term).history, 0);
+    resized(&mut term, 15, 4);
+    resized(&mut term, 40, 4);
+    assert_eq!(oldest_row(&mut term), "old");
+}
+#[test]
+fn resizing_during_a_full_screen_program_keeps_the_history() {
+    let mut term = term(b"1\r\n2\r\n3\r\n4\r\n5\r\n6\x1b[?1049h\x1b[Heditor");
+    resized(&mut term, 20, 8);
+    assert!(view::modes(&term).alt_screen);
+    feed(&mut term, b"\x1b[?1049l");
+    assert_eq!(screen(&term).row_text(0), "3");
+    assert_eq!(oldest_row(&mut term), "1");
+}

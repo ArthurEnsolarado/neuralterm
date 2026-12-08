@@ -779,6 +779,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "ne-donut"
+version = "0.0.1"
+
+[[package]]
+name = "ne-fetch"
+version = "0.0.1"
+dependencies = [
+ "sysinfo",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "ne-pty"
 version = "0.0.1"
 dependencies = [
@@ -808,6 +820,7 @@ name = "neuralterm"
 version = "0.0.1"
 dependencies = [
  "arboard",
+ "ne-donut",
  "ne-render",
  "ne-vt",
  "softbuffer",

@@ -11,7 +11,8 @@
 4. Everything is compiled on your machine and **linked into one executable**. You do not install
    these libraries separately, and they leave no services running.
 
-On Windows, the `neuralterm` program is built from about 70 crates, counting indirect ones and its own.
+On Windows, the `neuralterm` program is built from about 70 crates and `nfetch` from about 20, counting
+indirect ones and the project's own. The donut uses no outside library.
 
 ## Direct dependencies
 
@@ -23,9 +24,9 @@ On Windows, the `neuralterm` program is built from about 70 crates, counting ind
 | [swash](https://github.com/dfrg/swash) | 0.2.10 | Apache-2.0 or MIT | ne-render | Turns font outlines into pictures |
 | [memmap2](https://github.com/RazrFalcon/memmap2-rs) | 0.9.12 | MIT or Apache-2.0 | ne-render | Maps font files into memory |
 | [arboard](https://github.com/1Password/arboard) | 3.7.0 | MIT or Apache-2.0 | neuralterm | Clipboard |
-| [windows-sys](https://github.com/microsoft/windows-rs) | 0.61.2 | MIT or Apache-2.0 | neuralterm (Windows) | Window transparency and opening links |
+| [windows-sys](https://github.com/microsoft/windows-rs) | 0.61.2 | MIT or Apache-2.0 | neuralterm, ne-fetch (Windows) | Transparency, icon, opening links; system details |
 | [crossbeam-channel](https://github.com/crossbeam-rs/crossbeam) | 0.5.17 | MIT or Apache-2.0 | ne-vt | Passes events between threads |
-| [sysinfo](https://github.com/GuillaumeGomez/sysinfo) | 0.40.5 | MIT | ne-bench only | Reads memory and CPU of a process |
+| [sysinfo](https://github.com/GuillaumeGomez/sysinfo) | 0.40.5 | MIT | ne-fetch, ne-bench | Reads system and process information |
 
 ## How each one behaves
 
@@ -64,7 +65,8 @@ On Windows, the `neuralterm` program is built from about 70 crates, counting ind
 - A small helper with no background activity.
 
 **sysinfo**
-- Not part of the terminal. Only the measuring tool includes it.
+- Not part of the terminal itself. `nfetch` and the measuring tool include it, and it works only while
+  they run.
 
 ## What the executable takes from the system
 
@@ -76,10 +78,16 @@ On Windows, `neuralterm.exe` relies on:
 | `VCRUNTIME140.dll` and the C runtime | Required by programs built with Microsoft's compiler. If it is missing, install the Visual C++ Redistributable |
 | `conhost.exe` (started by Windows) | Runs the pseudoconsole |
 | Fonts from the Windows and user font folders | Text |
+| Registry, read only (`nfetch`) | Graphics adapter and machine model |
 | Your shell | Runs your commands |
 
 neuralterm itself opens no network connection and installs no service. Ctrl+click on a link hands the
 address to your default browser or mail program.
+## The icon
+
+The `$>` icon is `crates/neuralterm/assets/neuralterm.ico`. A short build script
+(`crates/neuralterm/build.rs`) puts it inside the Windows executable, with no extra tool or library.
+
 ## Tools
 
 | Tool | What it does here |

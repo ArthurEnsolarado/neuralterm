@@ -17,38 +17,43 @@ pub use canvas::Rect;
 
 /// Logical sizes, multiplied by the display scale.
 const FONT_SIZE: f32 = 13.0;
+const FONT_SIZE_RANGE: (f32, f32) = (7.0, 36.0);
 const LINE_HEIGHT: f32 = 1.25;
 const PADDING_TOP: f32 = 24.0;
 const PADDING_SIDE: f32 = 16.0;
 const PADDING_BOTTOM: f32 = 12.0;
-const DOT_RADIUS: f32 = 6.0;
-const DOT_SPACING: f32 = 20.0;
-const DOT_CENTER_Y: f32 = 12.0;
-const DOT_RIGHT: f32 = 16.0;
+const BUTTON_WIDTH: f32 = 38.0;
+const GLYPH_SIZE: f32 = 10.0;
+/// Space between the background layer and the right and bottom edges, in cells.
+const LAYER_MARGIN: (usize, usize) = (2, 1);
 
 /// Colors of what the terminal draws around the text.
 #[derive(Debug, Clone, Copy)]
 pub struct Chrome {
     pub background: u32,
     pub cursor: u32,
-    /// Window buttons at rest.
-    pub dot: u32,
-    /// Hover colors of minimize, maximize and close.
-    pub minimize: u32,
-    pub maximize: u32,
+    /// Window button symbols at rest and under the mouse.
+    pub button: u32,
+    pub button_hover: u32,
+    /// Behind the minimize and maximize buttons under the mouse.
+    pub hover: u32,
+    /// Behind the close button under the mouse.
     pub close: u32,
     pub scroll_marker: u32,
+    /// The background layer, painted faintly.
+    pub layer: u32,
 }
 
 impl Chrome {
     pub const NEURAL_DARK: Chrome = Chrome {
         background: 0x000b_1020,
         cursor: 0x005b_9dff,
-        dot: 0x003a_4466,
-        minimize: 0x00e5_c07b,
-        maximize: 0x007e_e0a1,
+        button: 0x0076_83a3,
+        button_hover: 0x00ee_f3ff,
+        hover: 0x0023_2c45,
         close: 0x00f7_768e,
         scroll_marker: 0x0076_83a3,
+        layer: 0x005b_9dff,
     };
 }
 
@@ -67,18 +72,72 @@ const BUTTONS: [Button; 3] = [Button::Minimize, Button::Maximize, Button::Close]
 pub struct Overlay {
     pub focused: bool,
     pub hovered: Option<Button>,
+    /// The maximize button turns into a restore button.
+    pub maximized: bool,
     /// Show where the view is in the history.
     pub scroll_marker: bool,
     /// A 1px window border, for systems that do not draw one.
     pub border: Option<u32>,
 }
 
+/// A picture made of characters, shown faintly behind the text in the bottom right corner.
+/// It is not part of the terminal: it cannot be selected or copied.
+#[derive(Debug, Clone, Copy)]
+pub struct Layer<'a> {
+    pub cols: usize,
+    pub rows: usize,
+    /// `cols * rows` characters, row by row.
+    pub cells: &'a [char],
+}
+
+/// What to show.
+#[derive(Debug, Clone, Copy)]
+pub struct Frame<'a> {
+    pub screen: &'a Screen,
+    pub layer: Option<Layer<'a>>,
+    pub overlay: Overlay,
+}
+
+/// The layer as it sits on a screen.
+#[derive(Debug, Default)]
+struct Placed {
+    col: usize,
+    row: usize,
+    cols: usize,
+    cells: Vec<char>,
+}
+
+impl Placed {
+    /// Empty when there is no layer or the screen is too small for it.
+    fn set(&mut self, layer: Option<Layer>, screen: &Screen) {
+        self.cells.clear();
+        self.cols = 0;
+        let Some(layer) = layer else { return };
+        let (right, bottom) = LAYER_MARGIN;
+        if screen.cols < layer.cols + 2 * right || screen.rows < layer.rows + 2 * bottom {
+            return;
+        }
+        self.col = screen.cols - layer.cols - right;
+        self.row = screen.rows - layer.rows - bottom;
+        self.cols = layer.cols;
+        self.cells.extend_from_slice(layer.cells);
+    }
+
+    fn at(&self, col: usize, row: usize) -> char {
+        if col < self.col || row < self.row || col >= self.col + self.cols {
+            return ' ';
+        }
+        let index = (row - self.row) * self.cols + (col - self.col);
+        self.cells.get(index).copied().unwrap_or(' ')
+    }
+}
 pub struct Painter {
     fonts: Fonts,
     glyphs: HashMap<(char, bool, bool), Option<Glyph>>,
     shapes: HashMap<char, Option<Vec<u8>>>,
     chrome: Chrome,
     scale: f32,
+    font_size: f32,
     cell_width: i32,
     cell_height: i32,
     baseline: i32,
@@ -89,6 +148,8 @@ pub struct Painter {
     shown_cursor: Option<(usize, usize)>,
     shown_overlay: Overlay,
     shown_scroll: (usize, usize),
+    shown_layer: Placed,
+    layer: Placed,
 }
 
 impl Painter {
@@ -99,6 +160,7 @@ impl Painter {
             shapes: HashMap::new(),
             chrome,
             scale: 1.0,
+            font_size: FONT_SIZE,
             cell_width: 1,
             cell_height: 1,
             baseline: 0,
@@ -108,6 +170,8 @@ impl Painter {
             shown_cursor: None,
             shown_overlay: Overlay::default(),
             shown_scroll: (0, 0),
+            shown_layer: Placed::default(),
+            layer: Placed::default(),
         };
         painter.set_scale(scale);
         Ok(painter)
@@ -115,7 +179,30 @@ impl Painter {
 
     pub fn set_scale(&mut self, scale: f64) {
         self.scale = scale as f32;
-        let px = FONT_SIZE * self.scale;
+        self.measure();
+    }
+
+    /// Makes the text bigger or smaller, one step per unit. `0` goes back to the default.
+    pub fn zoom(&mut self, steps: i32) {
+        let size = if steps == 0 {
+            FONT_SIZE
+        } else {
+            let (smallest, largest) = FONT_SIZE_RANGE;
+            (self.font_size + steps as f32).clamp(smallest, largest)
+        };
+        if size != self.font_size {
+            self.font_size = size;
+            self.measure();
+        }
+    }
+
+    /// Name of the main font in use.
+    pub fn font_family(&self) -> &'static str {
+        self.fonts.family()
+    }
+
+    fn measure(&mut self) {
+        let px = self.font_size * self.scale;
         let metrics = self.fonts.metrics(px);
         let natural = metrics.ascent + metrics.descent;
         self.cell_width = metrics.advance.round().max(1.0) as i32;
@@ -174,25 +261,29 @@ impl Painter {
         (col as usize, row as usize, right_half)
     }
 
-    fn dot_center(&self, button: Button, width: u32) -> (f32, f32) {
+    fn button_rect(&self, button: Button, width: u32) -> Rect {
         let from_right = match button {
-            Button::Close => 0.0,
-            Button::Maximize => 1.0,
-            Button::Minimize => 2.0,
+            Button::Close => 1,
+            Button::Maximize => 2,
+            Button::Minimize => 3,
         };
-        let x = width as f32 - (DOT_RIGHT + DOT_RADIUS + from_right * DOT_SPACING) * self.scale;
-        (x, DOT_CENTER_Y * self.scale)
+        let button_width = self.scaled(BUTTON_WIDTH);
+        Rect::new(
+            width as i32 - from_right * button_width,
+            0,
+            button_width,
+            self.scaled(PADDING_TOP),
+        )
     }
 
     /// The window button under a pixel.
     pub fn button_at(&self, x: f64, y: f64, width: u32) -> Option<Button> {
-        let reach = DOT_SPACING / 2.0 * self.scale;
+        let (x, y) = (x.floor() as i32, y.floor() as i32);
         BUTTONS.into_iter().find(|button| {
-            let (cx, cy) = self.dot_center(*button, width);
-            (x as f32 - cx).abs() <= reach && (y as f32 - cy).abs() <= reach
+            let area = self.button_rect(*button, width);
+            x >= area.x && x < area.x + area.width && y >= area.y && y < area.y + area.height
         })
     }
-
     fn cell_rect(&self, col: usize, row: usize, cells: usize) -> Rect {
         Rect::new(
             self.scaled(PADDING_SIDE) + col as i32 * self.cell_width,
@@ -207,7 +298,7 @@ impl Painter {
         if self.glyphs.len() > 4096 {
             self.glyphs.clear();
         }
-        let px = FONT_SIZE * self.scale;
+        let px = self.font_size * self.scale;
         let fonts = &mut self.fonts;
         self.glyphs
             .entry((c, bold, italic))
@@ -304,6 +395,24 @@ impl Painter {
         // One column of margin on each side, for glyphs that spill over their cell.
         let from = first.saturating_sub(1);
         let to = (last + 1).min(screen.cols - 1);
+
+        // The background layer goes under the text, fainter where there is text.
+        for (col, &cell) in line.iter().enumerate().take(to + 1).skip(from) {
+            let c = self.layer.at(col, row);
+            if c == ' ' || cell.bg != self.chrome.background || cursor == Some(col) {
+                continue;
+            }
+            // 40% opacity, 18% under text.
+            let alpha = if cell.c == ' ' { 102 } else { 46 };
+            let faint = Cell {
+                c,
+                style: 0,
+                ..cell
+            };
+            let color = mix(self.chrome.layer, self.chrome.background, alpha);
+            self.paint_character(canvas, faint, col, row, color);
+        }
+
         for (col, &cell) in line.iter().enumerate().take(to + 1).skip(from) {
             let color = if overlay.focused && cursor == Some(col) {
                 self.chrome.background
@@ -316,31 +425,56 @@ impl Painter {
     }
 
     fn paint_buttons(&mut self, canvas: &mut Canvas, width: u32, overlay: Overlay) -> Rect {
-        let left = self.dot_center(Button::Minimize, width).0 - DOT_RADIUS * self.scale;
-        let area = Rect::new(
-            left as i32 - 1,
-            0,
-            width as i32 - left as i32 + 1,
-            self.scaled(PADDING_TOP),
-        );
+        let first = self.button_rect(Button::Minimize, width);
+        let area = Rect::new(first.x, 0, width as i32 - first.x, first.height);
         canvas.set_clip(area);
         canvas.fill(area, self.chrome.background);
+
+        let size = self.scaled(GLYPH_SIZE);
+        let t = self.scaled(1.0).max(1);
         for button in BUTTONS {
-            let color = if overlay.hovered == Some(button) {
-                match button {
-                    Button::Minimize => self.chrome.minimize,
-                    Button::Maximize => self.chrome.maximize,
-                    Button::Close => self.chrome.close,
+            let place = self.button_rect(button, width);
+            let hovered = overlay.hovered == Some(button);
+            let color = match (hovered, button) {
+                (false, _) => self.chrome.button,
+                (true, Button::Close) => {
+                    canvas.fill(place, self.chrome.close);
+                    self.chrome.background
                 }
-            } else {
-                self.chrome.dot
+                (true, _) => {
+                    canvas.fill(place, self.chrome.hover);
+                    self.chrome.button_hover
+                }
             };
-            let (x, y) = self.dot_center(button, width);
-            canvas.circle(x, y, DOT_RADIUS * self.scale, color);
+            let x = place.x + (place.width - size) / 2;
+            let y = place.y + (place.height - size) / 2;
+            // Outline of a square, `side` pixels wide.
+            let square = |canvas: &mut Canvas, x: i32, y: i32, side: i32| {
+                canvas.fill(Rect::new(x, y, side, t), color);
+                canvas.fill(Rect::new(x, y + side - t, side, t), color);
+                canvas.fill(Rect::new(x, y, t, side), color);
+                canvas.fill(Rect::new(x + side - t, y, t, side), color);
+            };
+            match button {
+                Button::Minimize => canvas.fill(Rect::new(x, y + size / 2, size, t), color),
+                Button::Maximize if overlay.maximized => {
+                    let (small, shift) = (size - 2 * t, 2 * t);
+                    // The window behind shows its top and right sides.
+                    canvas.fill(Rect::new(x + shift, y, small, t), color);
+                    canvas.fill(Rect::new(x + size - t, y, t, small), color);
+                    square(canvas, x, y + shift, small);
+                }
+                Button::Maximize => square(canvas, x, y, size),
+                Button::Close => {
+                    for step in 0..size {
+                        canvas.fill(Rect::new(x + step, y + step, t, t), color);
+                        canvas.fill(Rect::new(x + size - 1 - step, y + step, t, t), color);
+                    }
+                }
+            }
         }
         area
     }
-
     /// A thin mark on the right edge showing the position in the history.
     fn paint_scroll_marker(
         &mut self,
@@ -367,18 +501,22 @@ impl Painter {
         area
     }
 
-    /// Updates `pixels` to show `screen`. Pushes the areas that changed into `damage`.
+    /// Updates `pixels` to show `frame`. Pushes the areas that changed into `damage`.
     ///
     /// Pass `keep = false` when `pixels` does not hold the previous frame.
     pub fn paint(
         &mut self,
         pixels: &mut [u32],
         (width, height): (u32, u32),
-        screen: &Screen,
-        overlay: Overlay,
+        frame: Frame,
         keep: bool,
         damage: &mut Vec<Rect>,
     ) {
+        let Frame {
+            screen,
+            layer,
+            overlay,
+        } = frame;
         damage.clear();
         if screen.cols == 0 || screen.rows == 0 {
             return;
@@ -387,6 +525,7 @@ impl Painter {
             || self.shown.len() != screen.cells.len()
             || self.shown_cols != screen.cols
             || self.shown_size != (width, height);
+        self.layer.set(layer, screen);
         let mut canvas = Canvas::new(pixels, width, height);
         let focus_changed = self.shown_overlay.focused != overlay.focused;
 
@@ -404,7 +543,9 @@ impl Painter {
                 (first, last) = (0, screen.cols - 1);
             } else {
                 for (col, cell) in line.iter().enumerate() {
-                    if self.shown[start + col] != *cell {
+                    if self.shown[start + col] != *cell
+                        || self.shown_layer.at(col, row) != self.layer.at(col, row)
+                    {
                         first = first.min(col);
                         last = last.max(col);
                     }
@@ -436,6 +577,7 @@ impl Painter {
 
         let buttons = full
             || self.shown_overlay.hovered != overlay.hovered
+            || self.shown_overlay.maximized != overlay.maximized
             || self.shown_overlay.border != overlay.border;
         if buttons {
             let area = self.paint_buttons(&mut canvas, width, overlay);
@@ -478,5 +620,6 @@ impl Painter {
         self.shown_cursor = screen.cursor;
         self.shown_overlay = overlay;
         self.shown_scroll = position;
+        std::mem::swap(&mut self.shown_layer, &mut self.layer);
     }
 }

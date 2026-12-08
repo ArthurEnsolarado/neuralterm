@@ -28,11 +28,12 @@ impl From<Size> for WindowSize {
     }
 }
 
-/// A program and its arguments.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// A program, its arguments and extra environment variables.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Command {
     pub program: String,
     pub args: Vec<String>,
+    pub env: Vec<(String, String)>,
 }
 
 /// The user's shell.
@@ -51,7 +52,7 @@ pub fn default_shell() -> Command {
 
     Command {
         program,
-        args: Vec::new(),
+        ..Command::default()
     }
 }
 
@@ -79,6 +80,7 @@ pub fn spawn(command: &Command, size: Size) -> io::Result<Pty> {
     env.insert("COLORTERM".to_owned(), "truecolor".to_owned());
     #[cfg(not(windows))]
     env.insert("TERM".to_owned(), "xterm-256color".to_owned());
+    env.extend(command.env.iter().cloned());
 
     #[cfg(windows)]
     let program = quote_program(&command.program);

@@ -1,6 +1,7 @@
 //! The terminal engine behind a small trait, so the implementation can be swapped.
 
 mod color;
+mod resize;
 mod screen;
 mod view;
 
@@ -158,7 +159,11 @@ impl VtEngine for AlacrittyEngine {
 
     fn resize(&mut self, size: Size) {
         self.size = size;
-        self.term.lock().resize(Dims(size));
+        if cfg!(windows) {
+            resize::keeping_top(&mut self.term.lock(), Dims(size));
+        } else {
+            self.term.lock().resize(Dims(size));
+        }
         self.send(Msg::Resize(size.into()));
     }
 

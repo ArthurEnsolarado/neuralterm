@@ -9,7 +9,8 @@ São dois programas diferentes:
 - A **shell** (PowerShell, `cmd`, bash...) lê os comandos e executa.
 - O **terminal** é a janela. Ele manda suas teclas pra shell e desenha o que a shell responde.
 
-O neuralterm é só o terminal.
+O neuralterm é só o terminal. Os comandos, e quais existem, vêm da shell. Digite `cmd` ou
+`powershell` dentro dele pra trocar.
 
 ## 2. Instalar as ferramentas
 
@@ -47,43 +48,108 @@ cd neuralterm
 ```
 
 ```sh
-cargo run --release -p neuralterm
+cargo build --release
 ```
 
 A primeira compilação baixa e compila todas as dependências, por isso demora vários minutos.
 As próximas compilam só o que mudou.
 
-O programa pronto fica em `target/release/neuralterm` (`neuralterm.exe` no Windows).
+Isso cria dois programas em `target/release`: `neuralterm` (o terminal) e `nfetch`. No Windows:
+
+```powershell
+.\target\release\neuralterm.exe
+```
+
+### Colocar no Menu Iniciar do Windows
+
+Isto copia os dois programas pra sua pasta de usuário e cria um atalho. Rode na pasta do projeto, com o
+neuralterm fechado.
+
+```powershell
+$d = "$env:LOCALAPPDATA\Programs\neuralterm"
+New-Item -ItemType Directory -Force $d | Out-Null
+Copy-Item target\release\neuralterm.exe, target\release\nfetch.exe $d -Force
+$s = (New-Object -ComObject WScript.Shell).CreateShortcut("$env:APPDATA\Microsoft\Windows\Start Menu\Programs\neuralterm.lnk")
+$s.TargetPath = "$d\neuralterm.exe"
+$s.WorkingDirectory = $env:USERPROFILE
+$s.Save()
+```
+
+Depois procure "neuralterm" no Menu Iniciar. Clique com o botão direito pra fixar na barra de tarefas.
 
 ## 4. Usar
 
 Digite comandos como em qualquer terminal. Fechar a janela encerra a shell, e `exit` fecha a janela.
 
-A janela não tem barra de título. As três bolinhas no canto de cima minimizam, maximizam e fecham.
+A janela não tem barra de título própria. Os três botões no canto de cima minimizam, maximizam e fecham.
 
 | Para | Faça isto |
 |---|---|
 | Mover a janela | Arraste a faixa vazia do topo, ou Alt+arraste em qualquer lugar |
-| Maximizar / voltar | Dois cliques na faixa do topo, a bolinha do meio, ou Ctrl+Shift+Enter |
+| Maximizar / voltar | Dois cliques na faixa do topo, o botão quadrado, ou Ctrl+Shift+Enter |
 | Redimensionar | Arraste qualquer borda ou canto |
 | Minimizar / fechar | Ctrl+Shift+M / Ctrl+Shift+W |
 | Janela nova | Ctrl+Shift+N |
-| Copiar / colar | Ctrl+Shift+C / Ctrl+Shift+V (ou Shift+Insert) |
+| Copiar | Selecione e use Ctrl+C, Ctrl+Shift+C ou o botão direito |
+| Colar | Ctrl+V, Ctrl+Shift+V, Shift+Insert ou botão direito |
+| Aumentar / diminuir a letra | Ctrl+roda do mouse, ou Ctrl+= e Ctrl+- (Ctrl+0 volta ao normal) |
+| Mostrar / esconder a rosquinha | Ctrl+Shift+D |
 | Rolar o histórico | Roda do mouse, Shift+PageUp/PageDown/Home/End |
 | Selecionar trecho / palavra / linha | Arraste / dois cliques / três cliques |
 | Abrir um link | Ctrl+clique |
 
-Ctrl+C sozinho continua interrompendo o programa. Digitar volta pro fim do histórico.
+Ctrl+C só copia quando há algo selecionado; sem seleção, ele interrompe o programa como sempre. Como o
+Ctrl+V cola, os programas não recebem essa tecla. Digitar volta pro fim do histórico.
+
+Pra copiar mais do que cabe na tela, comece a selecionar e arraste pra cima do texto (ou pra baixo):
+ele rola enquanto você segura o botão, mais rápido quanto mais longe.
 
 Quando um programa pede o mouse (um editor ou gerenciador de arquivos, por exemplo), os cliques vão
 pra ele. Segure Shift pra selecionar texto.
 
 ![Histórico e seleção](screenshots/history.png)
 
+### O que acontece quando abre
+
+O neuralterm abre a sua shell e roda o `nfetch` nela. No PowerShell, também faz o Tab abrir um menu de
+opções (seu perfil é carregado normalmente). Se for aberto de dentro de uma pasta de sistema do
+Windows, como alguns atalhos fazem, ele começa na sua pasta de usuário. A pasta onde está o
+`neuralterm` entra no fim do `PATH` da shell, pra você poder digitar `nfetch` em qualquer lugar.
+
+![Completando com Tab](screenshots/typing.png)
+
+| Abrir com | Efeito |
+|---|---|
+| `--no-fetch` | Não roda o `nfetch` |
+| `--no-donut` | Começa sem a rosquinha |
+| `--donut-always` | A rosquinha continua girando com a janela sem foco |
+| `-e <programa> [argumentos...]` | Roda um programa no lugar da shell. Tem que vir por último |
+
+### nfetch
+
+![nfetch com valores inventados](screenshots/fetch.png)
+
+Mostra sistema, máquina, tempo ligado, shell, tela, processador, vídeo, memória, disco, bateria e mais,
+ao lado do logo. Tudo é lido do seu próprio computador e não é enviado a lugar nenhum, mas inclui seu
+nome de usuário e o nome do computador: antes de compartilhar um print, use `--sample`.
+
+| Opção | Efeito |
+|---|---|
+| `--no-logo` | Só as informações |
+| `--json` | Saída pra outros programas |
+| `--lang en` ou `--lang pt` | Idioma dos nomes (o do sistema, se não disser) |
+| `--sample` | Valores inventados, pra prints |
+
+### A rosquinha
+
+Um anel girando em 3D desenhado com letras, no canto de baixo, atrás do texto. É uma brincadeira famosa
+entre programadores, escrita primeiro como `donut.c` por Andy Sloane. Ela só gira com a janela em foco,
+e é a única coisa que usa o processador enquanto você não faz nada: Ctrl+Shift+D desliga.
+
 Pra rodar um programa específico no lugar da shell:
 
-```sh
-cargo run --release -p neuralterm -- -e cmd.exe
+```powershell
+.\target\release\neuralterm.exe -e cmd.exe
 ```
 
 Programas abertos dentro do neuralterm reconhecem ele por estas variáveis:
@@ -92,6 +158,7 @@ Programas abertos dentro do neuralterm reconhecem ele por estas variáveis:
 |---|---|
 | `TERM_PROGRAM` | `neuralterm` |
 | `NEURALTERM` | `1` |
+| `NEURALTERM_PID`, `NEURALTERM_FONT`, `NEURALTERM_SHELL` | Usadas pelo `nfetch` |
 | `COLORTERM` | `truecolor` |
 | `TERM` (só no Linux) | `xterm-256color` |
 
@@ -149,8 +216,16 @@ Não precisa de placa de vídeo: tudo é pintado pela CPU.
 
 ### Não fazer nada, gastando pouco
 
-O laço de eventos dorme até o sistema entregar um evento. Os únicos relógios são curtos e servem pra
-encerrar um efeito: o piscar da borda no "bell" e a marca de posição da rolagem.
+O laço de eventos dorme até o sistema entregar um evento. Só existem relógios enquanto algo se mexe: o
+piscar da borda no "bell", a marca de posição da rolagem, uma seleção arrastada além da borda e a
+rosquinha (20 quadros por segundo). Com a rosquinha desligada, uma janela parada não faz nada.
+
+### Redimensionar
+
+A shell fica sabendo do tamanho novo quando a janela para de mudar. No Windows, o ConPTY então redesenha
+a tela inteira dele, e nunca traz linhas antigas de volta do histórico. O neuralterm faz igual: a linha
+do topo continua no topo, e numa janela maior o espaço livre aparece embaixo. Role pra cima pra ver o
+que veio antes. Sem isso, o redesenho cairia em cima das linhas antigas e apagaria elas.
 
 ### Abrir e fechar
 
@@ -208,8 +283,9 @@ cargo run --release -p ne-bench
 ```
 
 O `ne-bench` mostra duas tabelas. A primeira abre o neuralterm algumas vezes e mede memória e CPU
-parado, memória com o histórico cheio e o tempo pra imprimir um arquivo grande. A segunda cronometra só
-o pintor, sem janela. Não mexa nas janelas enquanto ele roda. Opções: `--seconds 30`, `--settle 10`.
+parado (com e sem a rosquinha), memória com o histórico cheio e o tempo pra imprimir um arquivo grande.
+A segunda cronometra só o pintor, sem janela. Não mexa nas janelas enquanto ele roda.
+Opções: `--seconds 30`, `--settle 10`.
 
 "Working set" conta toda a memória do programa que está na RAM, inclusive partes divididas com outros
 programas. A coluna "Memória" do Gerenciador de Tarefas mostra só a parte exclusiva, por isso é menor.
@@ -223,4 +299,5 @@ A shell é um processo separado e não entra na conta.
 | A janela não aparece | Rode sem `--release` (`cargo run -p neuralterm`) pra ver a mensagem de erro |
 | `no monospaced system font found` | Instale uma das fontes citadas em "Fontes" |
 | Uma letra aparece como quadrado | Nenhuma fonte instalada que o neuralterm consulta tem essa letra |
-| Copiar não faz nada | Selecione o texto antes, depois aperte Ctrl+Shift+C |
+| Copiar não faz nada | Selecione o texto antes, depois aperte Ctrl+C ou o botão direito |
+| `nfetch` não é reconhecido | Compile tudo com `cargo build --release`, não só o terminal |

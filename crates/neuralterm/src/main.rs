@@ -5,11 +5,12 @@ mod input;
 mod keys;
 mod mouse;
 mod platform;
+mod startup;
 mod terminal;
 
 use std::time::Instant;
 
-use ne_vt::Command;
+use startup::Options;
 use terminal::Terminal;
 use winit::application::ApplicationHandler;
 use winit::event::WindowEvent;
@@ -17,7 +18,7 @@ use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy}
 use winit::window::WindowId;
 
 struct App {
-    command: Command,
+    options: Options,
     proxy: EventLoopProxy<()>,
     terminal: Option<Terminal>,
 }
@@ -27,7 +28,8 @@ impl ApplicationHandler for App {
         if self.terminal.is_some() {
             return;
         }
-        match Terminal::open(event_loop, &self.command, self.proxy.clone()) {
+        let Options { command, donut } = &self.options;
+        match Terminal::open(event_loop, command, *donut, self.proxy.clone()) {
             Ok(terminal) => self.terminal = Some(terminal),
             Err(error) => {
                 eprintln!("neuralterm: {error}");
@@ -113,46 +115,16 @@ impl ApplicationHandler for App {
     }
 }
 
-/// `neuralterm [-e <program> [args...]]`
-fn command_from_args(mut args: impl Iterator<Item = String>) -> Command {
-    if args.next().as_deref() == Some("-e")
-        && let Some(program) = args.next()
-    {
-        return Command {
-            program,
-            args: args.collect(),
-        };
-    }
-    ne_vt::default_shell()
-}
-
 fn main() -> Result<(), winit::error::EventLoopError> {
+    startup::leave_system_folder();
+    let mut options = startup::options(std::env::args().skip(1));
+    startup::add_to_path(&mut options.command);
+
     let event_loop = EventLoop::with_user_event().build()?;
     let mut app = App {
-        command: command_from_args(std::env::args().skip(1)),
+        options,
         proxy: event_loop.create_proxy(),
         terminal: None,
     };
     event_loop.run_app(&mut app)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn parse(args: &[&str]) -> Command {
-        command_from_args(args.iter().map(|arg| (*arg).to_owned()))
-    }
-
-    #[test]
-    fn dash_e_picks_the_program() {
-        let command = parse(&["-e", "cmd.exe", "/k"]);
-        assert_eq!(command.program, "cmd.exe");
-        assert_eq!(command.args, ["/k"]);
-    }
-
-    #[test]
-    fn without_dash_e_runs_the_shell() {
-        assert_eq!(parse(&[]), ne_vt::default_shell());
-    }
 }

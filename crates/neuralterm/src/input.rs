@@ -33,15 +33,17 @@ impl Terminal {
         }
         let modes = self.engine.modes();
         if let Some(shortcut) = keys::shortcut(&event.logical_key, self.modifiers) {
-            let scrolls = matches!(
-                shortcut,
+            let passes = match shortcut {
+                // With nothing selected, Ctrl+C interrupts the program as always.
+                Shortcut::CopyOrInterrupt => !self.has_selection(),
+                // Full-screen programs have no history, so those keys are theirs.
                 Shortcut::ScrollPageUp
-                    | Shortcut::ScrollPageDown
-                    | Shortcut::ScrollTop
-                    | Shortcut::ScrollBottom
-            );
-            // Full-screen programs have no history, so those keys are theirs.
-            if !(scrolls && modes.alt_screen) {
+                | Shortcut::ScrollPageDown
+                | Shortcut::ScrollTop
+                | Shortcut::ScrollBottom => modes.alt_screen,
+                _ => false,
+            };
+            if !passes {
                 return self.run(shortcut);
             }
         }
@@ -67,8 +69,12 @@ impl Terminal {
 
     fn run(&mut self, shortcut: Shortcut) -> bool {
         match shortcut {
-            Shortcut::Copy => self.copy(),
+            Shortcut::Copy | Shortcut::CopyOrInterrupt => self.copy(),
             Shortcut::Paste => self.paste(),
+            Shortcut::ZoomIn => self.zoom(1),
+            Shortcut::ZoomOut => self.zoom(-1),
+            Shortcut::ZoomReset => self.zoom(0),
+            Shortcut::ToggleDonut => self.toggle_donut(),
             Shortcut::NewWindow => open_window(),
             Shortcut::Close => return false,
             Shortcut::Minimize => self.window.set_minimized(true),
@@ -88,16 +94,26 @@ impl Terminal {
         self.clipboard.as_mut()
     }
 
+    fn has_selection(&self) -> bool {
+        self.engine
+            .selection_text()
+            .is_some_and(|text| !text.is_empty())
+    }
+
+    /// Copies the selection and removes the highlight, as a sign that it was copied.
     fn copy(&mut self) {
         let Some(text) = self.engine.selection_text().filter(|text| !text.is_empty()) else {
             return;
         };
-        if let Some(clipboard) = self.clipboard() {
-            // The clipboard may be held by another program; the user can try again.
-            let _ = clipboard.set_text(text);
+        let Some(clipboard) = self.clipboard() else {
+            return;
+        };
+        // The clipboard may be held by another program: keep the selection to try again.
+        if clipboard.set_text(text).is_ok() {
+            self.engine.select_clear();
+            self.redraw_soon();
         }
     }
-
     fn paste(&mut self) {
         let Some(text) = self.clipboard().and_then(|c| c.get_text().ok()) else {
             return;
@@ -109,14 +125,14 @@ impl Terminal {
     fn target(&self) -> Target {
         let PhysicalPosition { x, y } = self.pointer;
         let size = self.window.inner_size();
-        if let Some(button) = self.painter.button_at(x, y, size.width) {
-            return Target::Button(button);
-        }
         let margin = RESIZE_MARGIN * self.window.scale_factor();
         if !self.window.is_maximized()
             && let Some(edge) = mouse::resize_edge((x, y), (size.width, size.height), margin)
         {
             return Target::Edge(edge);
+        }
+        if let Some(button) = self.painter.button_at(x, y, size.width) {
+            return Target::Button(button);
         }
         if y < f64::from(self.painter.top_padding()) {
             Target::Strip
@@ -170,6 +186,7 @@ impl Terminal {
 
         if self.selecting {
             self.engine.select_update((col, row), right_half);
+            self.set_autoscroll(self.edge_scroll());
             self.redraw_soon();
         } else if self.reporting(modes) && self.reported_cell != Some((col, row)) {
             let button = self.reported_button;
@@ -204,6 +221,7 @@ impl Terminal {
         if state == ElementState::Released {
             if button == MouseButton::Left {
                 self.selecting = false;
+                self.set_autoscroll(0);
             }
             if self.reported_button == Some(code) {
                 self.reported_button = None;
@@ -254,11 +272,42 @@ impl Terminal {
                     self.engine.select_start((col, row), right_half, kind);
                     self.selecting = true;
                     self.redraw_soon();
+                } else if button == MouseButton::Right {
+                    // As in the Windows console: copy the selection, or paste.
+                    if self.has_selection() {
+                        self.copy();
+                    } else {
+                        self.paste();
+                    }
                 }
             }
             _ => {}
         }
         true
+    }
+
+    /// Lines to scroll per step while a selection is dragged past the top or bottom.
+    fn edge_scroll(&self) -> i32 {
+        let height = f64::from(self.painter.cell_size().1);
+        let top = f64::from(self.painter.top_padding());
+        let bottom = top + height * self.screen.rows as f64;
+        let y = self.pointer.y;
+        // The further out, the faster.
+        let speed = |distance: f64| 1 + (distance / height).min(5.0) as i32;
+        if y < top {
+            speed(top - y)
+        } else if y > bottom {
+            -speed(y - bottom)
+        } else {
+            0
+        }
+    }
+
+    /// Scrolls one step of a dragged selection.
+    pub fn autoscroll_step(&mut self, lines: i32) {
+        self.scroll(Scroll::Lines(lines));
+        let (col, row, right_half) = self.cell();
+        self.engine.select_update((col, row), right_half);
     }
 
     pub fn wheel(&mut self, delta: MouseScrollDelta) {
@@ -274,6 +323,12 @@ impl Terminal {
             return;
         }
         self.wheel -= f64::from(lines);
+
+        // Ctrl + wheel changes the text size, one step per notch.
+        if self.modifiers.control_key() {
+            self.zoom(lines.signum());
+            return;
+        }
 
         let modes = self.engine.modes();
         let count = lines.unsigned_abs().min(100);

@@ -98,6 +98,20 @@ fn folders() -> Vec<PathBuf> {
     }
 }
 
+fn family_name(file: &str) -> &'static str {
+    [
+        ("JetBrains", "JetBrains Mono"),
+        ("Cascadia", "Cascadia Mono"),
+        ("consola", "Consolas"),
+        ("cour", "Courier New"),
+        ("DejaVu", "DejaVu Sans Mono"),
+        ("Liberation", "Liberation Mono"),
+    ]
+    .into_iter()
+    .find(|(start, _)| file.starts_with(start))
+    .map_or("monospace", |(_, name)| name)
+}
+
 /// A font file mapped into memory, so only the parts used take RAM.
 struct Face {
     data: Mmap,
@@ -154,6 +168,7 @@ pub struct Metrics {
 }
 
 pub struct Fonts {
+    family: &'static str,
     regular: Face,
     bold: Option<Face>,
     italic: Option<Face>,
@@ -165,11 +180,12 @@ pub struct Fonts {
 
 impl Fonts {
     pub fn load() -> Result<Self, String> {
-        for [regular, bold, italic, bold_italic] in FAMILIES {
-            let Some(regular) = Face::find(regular) else {
+        for [file, bold, italic, bold_italic] in FAMILIES {
+            let Some(regular) = Face::find(file) else {
                 continue;
             };
             return Ok(Self {
+                family: family_name(file),
                 regular,
                 bold: Face::find(bold),
                 italic: Face::find(italic),
@@ -179,6 +195,10 @@ impl Fonts {
             });
         }
         Err("no monospaced system font found".to_owned())
+    }
+
+    pub fn family(&self) -> &'static str {
+        self.family
     }
 
     pub fn metrics(&self, px: f32) -> Metrics {

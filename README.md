@@ -4,7 +4,7 @@ just a terminal with a bunch of things to work with, it's nice tho. and fast.
 
 [Português](README.pt-BR.md) · [Tutorial](docs/TUTORIAL.md) · [Dependencies](docs/DEPENDENCIES.md)
 
-![Colors, text attributes and box drawing in neuralterm](docs/screenshots/colors.png)
+![neuralterm opening with nfetch and the spinning donut](docs/screenshots/fetch.png)
 
 neuralterm is a native terminal emulator written in Rust. It runs your own shell inside a
 pseudoterminal and draws the text itself, on the CPU, repainting only what changed. No web view,
@@ -20,7 +20,9 @@ no Electron, no new shell language.
 - Any program: `neuralterm -e <program> [args...]`.
 - 16, 256 and 24-bit colors; bold, italic, underline, strikeout, dim and inverse.
 - 10,000 lines of history, line reflow on resize, full-screen programs.
-- Selection by character, word or line; copy and paste, with bracketed paste.
+- Selection by character, word or line; dragging past the top or bottom scrolls and keeps selecting.
+- Ctrl+C copies the selection, or interrupts when nothing is selected; Ctrl+V and right-click paste.
+- Zoom with Ctrl+mouse wheel.
 - Mouse support for programs that ask for it. Hold Shift to select instead.
 - Clickable hyperlinks (Ctrl+click), window title set by programs.
 - Programs cannot read or change your clipboard on their own.
@@ -28,9 +30,15 @@ no Electron, no new shell language.
 **Window**
 
 - Borderless dark window, slightly see-through with rounded corners on Windows.
-- Three dot buttons that light up on hover.
+- Minimize, maximize and close buttons, and its own `$>` icon on Windows.
 - Box drawing, block and prompt arrow characters are drawn by code, so they join without gaps.
 - Fallback fonts for symbols and East Asian text.
+
+**Extras**
+
+- `nfetch`: a summary of your machine next to the logo, shown when the terminal opens.
+- A spinning 3D donut in the corner, after the famous `donut.c`. Ctrl+Shift+D turns it off.
+- In PowerShell, Tab opens a menu with every possible completion.
 
 **Light**
 
@@ -42,20 +50,26 @@ no Electron, no new shell language.
 | To | Do this |
 |---|---|
 | Move the window | Drag the empty strip at the top, or Alt+drag anywhere |
-| Maximize / restore | Double-click the top strip, the middle dot, or Ctrl+Shift+Enter |
+| Maximize / restore | Double-click the top strip, the square button, or Ctrl+Shift+Enter |
 | Resize | Drag any edge or corner |
-| Minimize | Left dot, or Ctrl+Shift+M |
-| Close | Right dot, Ctrl+Shift+W, or `exit` |
+| Minimize | The line button, or Ctrl+Shift+M |
+| Close | The cross button, Ctrl+Shift+W, or `exit` |
 | New window | Ctrl+Shift+N |
-| Copy / paste | Ctrl+Shift+C / Ctrl+Shift+V (or Shift+Insert) |
+| Copy | Select, then Ctrl+C, Ctrl+Shift+C or right-click |
+| Paste | Ctrl+V, Ctrl+Shift+V, Shift+Insert or right-click |
+| Bigger / smaller text | Ctrl+mouse wheel, or Ctrl+= and Ctrl+- (Ctrl+0 resets) |
+| Show / hide the donut | Ctrl+Shift+D |
 | Scroll history | Mouse wheel, Shift+PageUp/PageDown/Home/End |
 | Select a word / a line | Double / triple click |
 | Open a link | Ctrl+click |
 
 ## What it does not do
 
-- No configuration file: colors, font, size and shortcuts are built in.
+- No configuration file: colors, font, starting size and shortcuts are built in.
+- It is a terminal, not a shell: commands are run by PowerShell, `cmd`, bash or whatever you use.
+- Gray command suggestions while typing come from the shell (PowerShell 7 has them).
 - No search in the history.
+- On Windows, after resizing, a few lines may appear twice in the history.
 - No ligatures. Accents stored as separate combining characters are not drawn.
 - Emoji are drawn in one color.
 - Curly, double and dotted underlines look like a plain one. The cursor is always a block.
@@ -70,16 +84,21 @@ Build Tools with the "Desktop development with C++" workload.
 ```sh
 git clone https://github.com/ArthurEnsolarado/neuralterm.git
 cd neuralterm
-cargo run --release -p neuralterm
+cargo build --release
 ```
+
+Then run `target/release/neuralterm` (`neuralterm.exe` on Windows). The
+[tutorial](docs/TUTORIAL.md#3-get-the-code-and-run-it) shows how to add it to the Windows Start menu.
 
 The [tutorial](docs/TUTORIAL.md) walks through installation, use and how it works inside.
 
 ## Screenshots
 
-| Typing commands | History and selection |
+| Tab completion | History and selection |
 |---|---|
-| ![Typing](docs/screenshots/typing.png) | ![History](docs/screenshots/history.png) |
+| ![Tab menu](docs/screenshots/typing.png) | ![History](docs/screenshots/history.png) |
+
+![Colors, text attributes and box drawing](docs/screenshots/colors.png)
 
 ## Layout
 
@@ -89,4 +108,6 @@ The [tutorial](docs/TUTORIAL.md) walks through installation, use and how it work
 | `ne-vt` | Terminal engine, behind the `VtEngine` trait |
 | `ne-pty` | Starts the shell inside a pseudoterminal |
 | `ne-render` | Paints the grid of characters into a pixel buffer |
+| `ne-fetch` | The `nfetch` program |
+| `ne-donut` | The spinning donut |
 | `ne-bench` | Measures memory, CPU and drawing time |

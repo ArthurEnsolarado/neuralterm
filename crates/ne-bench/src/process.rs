@@ -69,7 +69,30 @@ fn print_file(file: &Path, stay: bool) -> Vec<String> {
         let wait = if stay { "; sleep 600" } else { "" };
         ("sh", "-c", format!("cat {file}{wait}"))
     };
-    ["-e", shell, flag, &script].map(str::to_owned).to_vec()
+    ["--no-donut", "-e", shell, flag, &script]
+        .map(str::to_owned)
+        .to_vec()
+}
+
+/// Memory after settling, and the share of one CPU core used over `window`.
+fn idle(
+    system: &mut System,
+    exe: &Path,
+    flag: &str,
+    settle: Duration,
+    window: Duration,
+) -> Result<(Sample, f64), Box<dyn std::error::Error>> {
+    let child = Command::new(exe).arg(flag).spawn()?;
+    sleep(settle);
+    let measured = sample(system, &child).and_then(|start| {
+        let clock = Instant::now();
+        sleep(window);
+        sample(system, &child).map(|end| (start, end, clock.elapsed()))
+    });
+    stop(child);
+    let (start, end, elapsed) = measured?;
+    let cpu = (end.cpu_ms - start.cpu_ms) as f64 / elapsed.as_millis() as f64 * 100.0;
+    Ok((end, cpu))
 }
 
 pub fn report(
@@ -80,18 +103,9 @@ pub fn report(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let mut system = System::new()?;
 
-    // Idle, with the default shell.
-    let child = Command::new(exe).spawn()?;
-    sleep(settle);
-    let measured = sample(&mut system, &child).and_then(|start| {
-        let clock = Instant::now();
-        sleep(window);
-        sample(&mut system, &child).map(|end| (start, end, clock.elapsed()))
-    });
-    stop(child);
-    let (start, idle, elapsed) = measured?;
-    // Share of one CPU core.
-    let cpu = (idle.cpu_ms - start.cpu_ms) as f64 / elapsed.as_millis() as f64 * 100.0;
+    // Idle, with the default shell; then with the donut turning all the time.
+    let (still, cpu) = idle(&mut system, exe, "--no-donut", settle, window)?;
+    let (spinning, donut_cpu) = idle(&mut system, exe, "--donut-always", settle, window)?;
 
     // The same with the history full.
     let history = text_file("neuralterm-bench-history.txt", HISTORY_LINES)?;
@@ -116,8 +130,8 @@ pub fn report(
     let mb = |bytes: u64| bytes as f64 / MIB;
     println!("| Process (idle, {} s) | Value |", window.as_secs());
     println!("|---|---|");
-    println!("| Memory, working set | {:.1} MB |", mb(idle.working_set));
-    println!("| Memory, private bytes | {:.1} MB |", mb(idle.private));
+    println!("| Memory, working set | {:.1} MB |", mb(still.working_set));
+    println!("| Memory, private bytes | {:.1} MB |", mb(still.private));
     println!(
         "| Memory, working set, history full | {:.1} MB |",
         mb(full.working_set)
@@ -127,6 +141,11 @@ pub fn report(
         mb(full.private)
     );
     println!("| CPU, one core | {cpu:.2} % |");
+    println!(
+        "| Memory, working set, donut turning | {:.1} MB |",
+        mb(spinning.working_set)
+    );
+    println!("| CPU, one core, donut turning | {donut_cpu:.2} % |");
     println!(
         "| Printing {flood_size:.1} MB, start to exit | {:.2} s |",
         flood_time.as_secs_f64()

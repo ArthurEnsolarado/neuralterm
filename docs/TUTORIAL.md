@@ -9,7 +9,8 @@ Two different programs are involved:
 - The **shell** (PowerShell, `cmd`, bash...) reads commands and runs them.
 - The **terminal** is the window. It sends your keys to the shell and draws what the shell answers.
 
-neuralterm is only the terminal.
+neuralterm is only the terminal. Your commands, and which ones exist, come from the shell. Type `cmd`
+or `powershell` inside it to switch.
 
 ## 2. Install the tools
 
@@ -47,43 +48,110 @@ cd neuralterm
 ```
 
 ```sh
-cargo run --release -p neuralterm
+cargo build --release
 ```
 
 The first build downloads and compiles every dependency, so it takes several minutes.
 Later builds only compile what changed.
 
-The finished program is `target/release/neuralterm` (`neuralterm.exe` on Windows).
+This makes two programs in `target/release`: `neuralterm` (the terminal) and `nfetch`. On Windows:
+
+```powershell
+.\target\release\neuralterm.exe
+```
+
+### Add it to the Windows Start menu
+
+This copies both programs to your user folder and creates a shortcut. Run it from the project folder,
+with neuralterm closed.
+
+```powershell
+$d = "$env:LOCALAPPDATA\Programs\neuralterm"
+New-Item -ItemType Directory -Force $d | Out-Null
+Copy-Item target\release\neuralterm.exe, target\release\nfetch.exe $d -Force
+$s = (New-Object -ComObject WScript.Shell).CreateShortcut("$env:APPDATA\Microsoft\Windows\Start Menu\Programs\neuralterm.lnk")
+$s.TargetPath = "$d\neuralterm.exe"
+$s.WorkingDirectory = $env:USERPROFILE
+$s.Save()
+```
+
+Then search for "neuralterm" in the Start menu. Right-click it to pin it to the taskbar.
 
 ## 4. Use it
 
 Type commands as in any terminal. Closing the window ends the shell, and `exit` closes the window.
 
-The window has no title bar. The three dots at the top right minimize, maximize and close it.
+The window has no title bar of its own. The three buttons at the top right minimize, maximize and close it.
 
 | To | Do this |
 |---|---|
 | Move the window | Drag the empty strip at the top, or Alt+drag anywhere |
-| Maximize / restore | Double-click the top strip, the middle dot, or Ctrl+Shift+Enter |
+| Maximize / restore | Double-click the top strip, the square button, or Ctrl+Shift+Enter |
 | Resize | Drag any edge or corner |
 | Minimize / close | Ctrl+Shift+M / Ctrl+Shift+W |
 | New window | Ctrl+Shift+N |
-| Copy / paste | Ctrl+Shift+C / Ctrl+Shift+V (or Shift+Insert) |
+| Copy | Select, then Ctrl+C, Ctrl+Shift+C or right-click |
+| Paste | Ctrl+V, Ctrl+Shift+V, Shift+Insert or right-click |
+| Bigger / smaller text | Ctrl+mouse wheel, or Ctrl+= and Ctrl+- (Ctrl+0 resets) |
+| Show / hide the donut | Ctrl+Shift+D |
 | Scroll history | Mouse wheel, Shift+PageUp/PageDown/Home/End |
 | Select text / a word / a line | Drag / double click / triple click |
 | Open a link | Ctrl+click |
 
-Ctrl+C alone still interrupts the running program. Typing jumps back to the bottom of the history.
+Ctrl+C copies only while something is selected; with no selection it interrupts the running program,
+as usual. Because Ctrl+V pastes, programs do not receive that key. Typing jumps back to the bottom of
+the history.
+
+To copy more than fits on screen, start selecting and drag above the top (or below the bottom) of the
+text: it scrolls while you hold the button, faster the further you go.
 
 When a program asks for the mouse (an editor or a file manager, for example), clicks go to it.
 Hold Shift to select text instead.
 
 ![History and selection](screenshots/history.png)
 
+### What happens when it opens
+
+neuralterm starts your shell and, in it, runs `nfetch`. In PowerShell it also makes Tab open a menu of
+completions (your profile is loaded as usual). If it is opened from a Windows system folder, as some
+shortcuts do, it starts in your home folder instead. The folder holding `neuralterm` is added to the
+end of the shell's `PATH`, so `nfetch` can be typed anywhere.
+
+![Tab completion](screenshots/typing.png)
+
+| Start with | Effect |
+|---|---|
+| `--no-fetch` | Do not run `nfetch` |
+| `--no-donut` | Start without the donut |
+| `--donut-always` | Keep the donut turning when the window is not focused |
+| `-e <program> [args...]` | Run a program instead of your shell. Must come last |
+
+### nfetch
+
+![nfetch with made-up values](screenshots/fetch.png)
+
+It shows the system, machine, uptime, shell, screen, processor, graphics, memory, disk, battery and
+more, next to the logo. What it shows is read from your own computer and goes nowhere, but it includes
+your user and computer names: before sharing a picture, use `--sample`.
+
+| Option | Effect |
+|---|---|
+| `--no-logo` | Only the information |
+| `--json` | Output for other programs |
+| `--lang en` or `--lang pt` | Language of the labels (the system's by default) |
+| `--sample` | Made-up values, for pictures |
+
+### The donut
+
+A ring rotated in 3D and drawn with characters, in the bottom right corner, behind the text. It is a
+well-known programmer's toy, first written as `donut.c` by Andy Sloane. It turns only while the window
+is focused, and it is the one thing that uses the processor while you do nothing: Ctrl+Shift+D turns
+it off.
+
 To run a specific program instead of your shell:
 
-```sh
-cargo run --release -p neuralterm -- -e cmd.exe
+```powershell
+.\target\release\neuralterm.exe -e cmd.exe
 ```
 
 Programs started inside neuralterm can detect it through these variables:
@@ -92,6 +160,7 @@ Programs started inside neuralterm can detect it through these variables:
 |---|---|
 | `TERM_PROGRAM` | `neuralterm` |
 | `NEURALTERM` | `1` |
+| `NEURALTERM_PID`, `NEURALTERM_FONT`, `NEURALTERM_SHELL` | Used by `nfetch` |
 | `COLORTERM` | `truecolor` |
 | `TERM` (Linux only) | `xterm-256color` |
 
@@ -149,8 +218,16 @@ No graphics card is needed: everything is painted by the CPU.
 
 ### Doing nothing, cheaply
 
-The event loop sleeps until the operating system delivers an event. The only timers are short ones
-that end an effect: the border flash of the bell and the scroll position mark.
+The event loop sleeps until the operating system delivers an event. Timers exist only while something
+is moving: the bell's border flash, the scroll position mark, a selection dragged past the edge, and
+the donut (20 frames per second). With the donut off, an idle window does no work.
+
+### Resizing
+
+The shell is told the new size once the window stops changing. On Windows, ConPTY then draws its whole
+screen again, and it never brings old lines back from the history. neuralterm does the same: the line
+at the top stays at the top, and a bigger window gets its free space at the bottom. Scroll up to see
+what came before. Without this, the redraw would land on top of old lines and erase them.
 
 ### Startup and shutdown
 
@@ -208,8 +285,8 @@ cargo run --release -p ne-bench
 ```
 
 `ne-bench` prints two tables. The first opens neuralterm a few times and measures memory and CPU
-while idle, memory with the history full, and the time to print a large file. The second times the
-painter alone, without a window. Leave the windows alone while it runs.
+while idle (with and without the donut), memory with the history full, and the time to print a large
+file. The second times the painter alone, without a window. Leave the windows alone while it runs.
 Options: `--seconds 30`, `--settle 10`.
 
 "Working set" counts all memory the process has in RAM, including parts shared with other programs.
@@ -224,4 +301,5 @@ The shell runs as a separate process and is not counted.
 | The window never appears | Run without `--release` (`cargo run -p neuralterm`) to see the error message |
 | `no monospaced system font found` | Install one of the fonts listed in "Fonts" |
 | A character shows as a box | No installed font that neuralterm looks at has it |
-| Copy does nothing | Select the text first, then press Ctrl+Shift+C |
+| Copy does nothing | Select the text first, then press Ctrl+C or right-click |
+| `nfetch` is not recognized | Build everything with `cargo build --release`, not only the terminal |

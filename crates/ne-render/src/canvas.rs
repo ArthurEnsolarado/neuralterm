@@ -98,18 +98,6 @@ impl<'a> Canvas<'a> {
             }
         }
     }
-
-    /// A filled circle with soft edges.
-    pub fn circle(&mut self, cx: f32, cy: f32, radius: f32, color: u32) {
-        let reach = radius.ceil() as i32 + 1;
-        for y in cy as i32 - reach..=cy as i32 + reach {
-            for x in cx as i32 - reach..=cx as i32 + reach {
-                let distance = (x as f32 + 0.5 - cx).hypot(y as f32 + 0.5 - cy);
-                let cover = (radius - distance + 0.5).clamp(0.0, 1.0);
-                self.blend(x, y, color, (cover * 255.0) as u8);
-            }
-        }
-    }
 }
 
 #[cfg(test)]

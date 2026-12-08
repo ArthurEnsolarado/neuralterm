@@ -2,7 +2,7 @@
 
 use std::time::Instant;
 
-use ne_render::{Chrome, Overlay, Painter};
+use ne_render::{Chrome, Frame, Overlay, Painter};
 use ne_vt::{Cell, Palette, Screen};
 
 const RUNS: usize = 200;
@@ -41,8 +41,11 @@ fn median(painter: &mut Painter, size: (u32, u32), frames: &[Screen; 2], keep: b
             painter.paint(
                 &mut pixels,
                 size,
-                &frames[run % 2],
-                overlay,
+                Frame {
+                    screen: &frames[run % 2],
+                    layer: None,
+                    overlay,
+                },
                 keep,
                 &mut damage,
             );

@@ -24,6 +24,7 @@ windows-sys = { version = "=0.61.2", features = [
     "Win32_UI_WindowsAndMessaging",
 ] }
 
+ne-donut = { path = "crates/ne-donut" }
 ne-pty = { path = "crates/ne-pty" }
 ne-render = { path = "crates/ne-render" }
 ne-vt = { path = "crates/ne-vt" }

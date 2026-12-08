@@ -98,11 +98,17 @@ pub fn encode(
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Shortcut {
     Copy,
+    /// Ctrl+C: copies when something is selected, otherwise goes to the program.
+    CopyOrInterrupt,
     Paste,
     NewWindow,
     Close,
     Minimize,
     Maximize,
+    ZoomIn,
+    ZoomOut,
+    ZoomReset,
+    ToggleDonut,
     ScrollPageUp,
     ScrollPageDown,
     ScrollTop,
@@ -111,28 +117,33 @@ pub enum Shortcut {
 
 pub fn shortcut(key: &Key, mods: ModifiersState) -> Option<Shortcut> {
     let (shift, ctrl, alt) = (mods.shift_key(), mods.control_key(), mods.alt_key());
-    if alt || !shift {
+    // Alt belongs to programs, and Ctrl+Alt is AltGr.
+    if alt {
         return None;
     }
     match key {
-        Key::Character(c) if ctrl => match c.to_lowercase().as_str() {
-            "c" => Some(Shortcut::Copy),
-            "v" => Some(Shortcut::Paste),
-            "n" => Some(Shortcut::NewWindow),
-            "w" => Some(Shortcut::Close),
-            "m" => Some(Shortcut::Minimize),
+        Key::Character(c) if ctrl => match (c.to_lowercase().as_str(), shift) {
+            ("c", false) => Some(Shortcut::CopyOrInterrupt),
+            ("c", true) => Some(Shortcut::Copy),
+            ("v", _) => Some(Shortcut::Paste),
+            ("=" | "+", _) => Some(Shortcut::ZoomIn),
+            ("-", false) => Some(Shortcut::ZoomOut),
+            ("0", false) => Some(Shortcut::ZoomReset),
+            ("n", true) => Some(Shortcut::NewWindow),
+            ("w", true) => Some(Shortcut::Close),
+            ("m", true) => Some(Shortcut::Minimize),
+            ("d", true) => Some(Shortcut::ToggleDonut),
             _ => None,
         },
-        Key::Named(NamedKey::Enter) if ctrl => Some(Shortcut::Maximize),
-        Key::Named(NamedKey::Insert) if !ctrl => Some(Shortcut::Paste),
-        Key::Named(NamedKey::PageUp) if !ctrl => Some(Shortcut::ScrollPageUp),
-        Key::Named(NamedKey::PageDown) if !ctrl => Some(Shortcut::ScrollPageDown),
-        Key::Named(NamedKey::Home) if !ctrl => Some(Shortcut::ScrollTop),
-        Key::Named(NamedKey::End) if !ctrl => Some(Shortcut::ScrollBottom),
+        Key::Named(NamedKey::Enter) if ctrl && shift => Some(Shortcut::Maximize),
+        Key::Named(NamedKey::Insert) if shift && !ctrl => Some(Shortcut::Paste),
+        Key::Named(NamedKey::PageUp) if shift && !ctrl => Some(Shortcut::ScrollPageUp),
+        Key::Named(NamedKey::PageDown) if shift && !ctrl => Some(Shortcut::ScrollPageDown),
+        Key::Named(NamedKey::Home) if shift && !ctrl => Some(Shortcut::ScrollTop),
+        Key::Named(NamedKey::End) if shift && !ctrl => Some(Shortcut::ScrollBottom),
         _ => None,
     }
 }
-
 /// Bytes for pasted text. Control characters are removed, so a paste cannot
 /// smuggle in escape sequences or end the bracketed section early.
 pub fn paste(text: &str, bracketed: bool) -> Vec<u8> {
@@ -216,17 +227,29 @@ mod tests {
     }
 
     #[test]
-    fn shortcuts_need_shift() {
-        let ctrl_shift = ModifiersState::CONTROL | ModifiersState::SHIFT;
+    fn copy_paste_and_zoom_shortcuts() {
+        let ctrl = ModifiersState::CONTROL;
+        let ctrl_shift = ctrl | ModifiersState::SHIFT;
         assert_eq!(shortcut(&character("C"), ctrl_shift), Some(Shortcut::Copy));
-        // Ctrl+C alone interrupts the program.
-        assert_eq!(shortcut(&character("c"), ModifiersState::CONTROL), None);
+        assert_eq!(
+            shortcut(&character("c"), ctrl),
+            Some(Shortcut::CopyOrInterrupt)
+        );
+        assert_eq!(shortcut(&character("v"), ctrl), Some(Shortcut::Paste));
+        assert_eq!(
+            shortcut(&character("+"), ctrl_shift),
+            Some(Shortcut::ZoomIn)
+        );
+        assert_eq!(shortcut(&character("-"), ctrl), Some(Shortcut::ZoomOut));
         assert_eq!(
             shortcut(&Key::Named(NamedKey::Insert), ModifiersState::SHIFT),
             Some(Shortcut::Paste)
         );
+        // Other control keys, and AltGr, are left to the program.
+        assert_eq!(shortcut(&character("d"), ctrl), None);
+        assert_eq!(shortcut(&character("c"), ctrl | ModifiersState::ALT), None);
+        assert_eq!(shortcut(&character("c"), ModifiersState::empty()), None);
     }
-
     #[test]
     fn paste_converts_newlines_and_strips_escapes() {
         assert_eq!(paste("a\r\nb\nc", false), b"a\rb\rc".to_vec());

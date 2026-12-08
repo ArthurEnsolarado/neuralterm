@@ -43,11 +43,18 @@ impl Window {
     }
 
     fn paint(&mut self, screen: &Screen, overlay: Overlay) {
+        self.paint_with(screen, None, overlay);
+    }
+
+    fn paint_with(&mut self, screen: &Screen, layer: Option<Layer>, overlay: Overlay) {
         self.painter.paint(
             &mut self.pixels,
             self.size,
-            screen,
-            overlay,
+            Frame {
+                screen,
+                layer,
+                overlay,
+            },
             true,
             &mut self.damage,
         );
@@ -114,26 +121,60 @@ fn buttons_are_found_where_they_are_drawn() {
             .painter
             .button_at(f64::from(width) - from_right, 12.0, width)
     };
-    assert_eq!(at(22.0), Some(Button::Close));
-    assert_eq!(at(42.0), Some(Button::Maximize));
-    assert_eq!(at(62.0), Some(Button::Minimize));
+    assert_eq!(at(1.0), Some(Button::Close));
+    assert_eq!(at(39.0), Some(Button::Maximize));
+    assert_eq!(at(77.0), Some(Button::Minimize));
     assert_eq!(at(150.0), None);
 }
-
 #[test]
 fn a_hovered_button_takes_its_color() {
     let Some(mut window) = Window::new() else {
         return;
     };
     let screen = screen(20, 5, "");
-    let center = (12 * window.size.0 + window.size.0 - 22) as usize;
+    // A corner of the close button, away from its symbol.
+    let corner = (2 * window.size.0 + window.size.0 - 3) as usize;
     window.paint(&screen, Overlay::default());
-    assert_eq!(window.pixels[center], Chrome::NEURAL_DARK.dot);
+    assert_eq!(window.pixels[corner], Chrome::NEURAL_DARK.background);
     let hovered = Overlay {
         hovered: Some(Button::Close),
         ..Overlay::default()
     };
     window.paint(&screen, hovered);
-    assert_eq!(window.pixels[center], Chrome::NEURAL_DARK.close);
+    assert_eq!(window.pixels[corner], Chrome::NEURAL_DARK.close);
     assert!(!window.damage.is_empty());
+}
+
+#[test]
+fn zoom_changes_the_cell_size_and_comes_back() {
+    let Some(mut window) = Window::new() else {
+        return;
+    };
+    let normal = window.painter.cell_size();
+    window.painter.zoom(4);
+    assert!(window.painter.cell_size() > normal);
+    window.painter.zoom(0);
+    assert_eq!(window.painter.cell_size(), normal);
+    window.painter.zoom(-100);
+    assert!(window.painter.cell_size().0 >= 1);
+}
+
+#[test]
+fn the_layer_changes_only_its_cells_and_leaves_no_trace() {
+    let (Some(mut window), Some(mut clean)) = (Window::new(), Window::new()) else {
+        return;
+    };
+    let screen = screen(20, 5, "hello");
+    let cells = ['@'; 6];
+    let layer = Layer {
+        cols: 3,
+        rows: 2,
+        cells: &cells,
+    };
+    window.paint(&screen, Overlay::default());
+    window.paint_with(&screen, Some(layer), Overlay::default());
+    assert_eq!(window.damage.len(), 2, "two rows of the layer");
+    window.paint(&screen, Overlay::default());
+    clean.paint(&screen, Overlay::default());
+    assert_eq!(window.pixels, clean.pixels);
 }

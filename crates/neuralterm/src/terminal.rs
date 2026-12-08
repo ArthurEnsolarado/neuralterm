@@ -4,7 +4,8 @@ use std::num::NonZeroU32;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use ne_render::{Button, Chrome, Overlay, Painter, Rect};
+use ne_donut::Donut;
+use ne_render::{Button, Chrome, Frame, Layer, Overlay, Painter, Rect};
 use ne_vt::{AlacrittyEngine, Command, Palette, Screen, Scroll, Size, VtEngine, VtEvent};
 use winit::dpi::{PhysicalPosition, PhysicalSize};
 use winit::event_loop::{ActiveEventLoop, EventLoopProxy};
@@ -25,6 +26,14 @@ const BELL_TIME: Duration = Duration::from_millis(120);
 const SCROLL_MARKER_TIME: Duration = Duration::from_millis(900);
 /// Output floods are drawn at most this often.
 const FRAME_TIME: Duration = Duration::from_millis(8);
+/// The shell learns of a new size once the window stops changing. Telling it at every
+/// step of a drag makes it redraw dozens of times, which fills the history with copies.
+const RESIZE_TIME: Duration = Duration::from_millis(120);
+/// How often a selection dragged past the edge scrolls.
+const AUTOSCROLL_TIME: Duration = Duration::from_millis(50);
+/// The donut turns at 20 frames per second.
+const DONUT_TIME: Duration = Duration::from_millis(50);
+const DONUT_SIZE: (usize, usize) = (22, 11);
 
 type Surface = softbuffer::Surface<Arc<Window>, Arc<Window>>;
 
@@ -43,6 +52,11 @@ pub struct Terminal {
     scroll_marker_until: Option<Instant>,
     /// There is something new to draw.
     dirty: bool,
+    /// The copy of the screen is out of date. Not set for a mere turn of the donut,
+    /// which then costs no reading of the terminal.
+    screen_changed: bool,
+    /// When to give the text the size of the window.
+    resize_at: Option<Instant>,
     drawn_at: Instant,
 
     pub modifiers: ModifiersState,
@@ -57,20 +71,37 @@ pub struct Terminal {
     /// Wheel movement that did not add up to a line yet.
     pub wheel: f64,
     pub clipboard: Option<arboard::Clipboard>,
+    /// Lines per step of a dragged selection, and when the next step is due.
+    autoscroll: Option<(i32, Instant)>,
+    /// None when turned off, so it costs nothing.
+    donut: Option<Donut>,
+    donut_options: DonutOptions,
+    donut_started: Instant,
+    donut_next: Instant,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DonutOptions {
+    pub enabled: bool,
+    /// Keeps turning when the window is not focused.
+    pub always: bool,
 }
 
 impl Terminal {
     pub fn open(
         event_loop: &ActiveEventLoop,
         command: &Command,
+        donut_options: DonutOptions,
         proxy: EventLoopProxy<()>,
     ) -> Result<Self, Box<dyn std::error::Error>> {
         let attributes = Window::default_attributes()
             .with_title(TITLE)
             .with_decorations(false)
-            .with_visible(false);
+            .with_visible(false)
+            .with_window_icon(platform::icon(32));
         let window = Arc::new(event_loop.create_window(platform::decorate(attributes, BORDER))?);
 
+        platform::set_taskbar_icon(&window, 256);
         let painter = Painter::new(window.scale_factor(), Chrome::NEURAL_DARK)?;
         let (width, height) = painter.window_size(INITIAL_GRID.0, INITIAL_GRID.1);
         let _ = window.request_inner_size(PhysicalSize::new(width, height));
@@ -79,7 +110,16 @@ impl Terminal {
         let context = softbuffer::Context::new(window.clone())?;
         let surface = softbuffer::Surface::new(&context, window.clone())?;
         let size = grid_for(&painter, window.inner_size());
-        let engine = AlacrittyEngine::spawn(command, size, Palette::NEURAL_DARK, move || {
+        // Lets programs like nfetch report what the terminal is using.
+        let mut command = command.clone();
+        command.env.extend([
+            ("NEURALTERM_PID".to_owned(), std::process::id().to_string()),
+            (
+                "NEURALTERM_FONT".to_owned(),
+                painter.font_family().to_owned(),
+            ),
+        ]);
+        let engine = AlacrittyEngine::spawn(&command, size, Palette::NEURAL_DARK, move || {
             let _ = proxy.send_event(());
         })?;
 
@@ -96,6 +136,8 @@ impl Terminal {
             bell_until: None,
             scroll_marker_until: None,
             dirty: false,
+            screen_changed: true,
+            resize_at: None,
             drawn_at: Instant::now(),
             modifiers: ModifiersState::empty(),
             pointer: PhysicalPosition::new(0.0, 0.0),
@@ -106,7 +148,15 @@ impl Terminal {
             reported_cell: None,
             wheel: 0.0,
             clipboard: None,
+            autoscroll: None,
+            donut: None,
+            donut_options,
+            donut_started: Instant::now(),
+            donut_next: Instant::now(),
         };
+        if donut_options.enabled {
+            terminal.toggle_donut();
+        }
         // Draw before showing the window, to avoid a white flash.
         terminal.draw();
         terminal.window.set_visible(true);
@@ -118,14 +168,14 @@ impl Terminal {
     pub fn process_events(&mut self) -> bool {
         while let Some(event) = self.engine.next_event() {
             match event {
-                VtEvent::Redraw => self.dirty = true,
+                VtEvent::Redraw => self.redraw_soon(),
                 VtEvent::Title(title) => {
-                    self.window.set_title(title.as_deref().unwrap_or(TITLE));
+                    self.window.set_title(window_title(title.as_deref()));
                 }
                 VtEvent::Bell => {
                     self.bell_until = Some(Instant::now() + BELL_TIME);
                     platform::set_border(&self.window, BELL_BORDER);
-                    self.dirty = true;
+                    self.redraw_soon();
                 }
                 VtEvent::Exit => return false,
             }
@@ -134,6 +184,7 @@ impl Terminal {
     }
 
     pub fn redraw_soon(&mut self) {
+        self.screen_changed = true;
         self.dirty = true;
     }
 
@@ -149,10 +200,37 @@ impl Terminal {
             self.dirty = true;
         }
 
-        let mut wake = [self.bell_until, self.scroll_marker_until]
-            .into_iter()
-            .flatten()
-            .min();
+        if let Some((lines, due)) = self.autoscroll
+            && now >= due
+        {
+            self.autoscroll = Some((lines, now + AUTOSCROLL_TIME));
+            self.autoscroll_step(lines);
+        }
+        if self.resize_at.is_some_and(|at| now >= at) {
+            self.resize_at = None;
+            self.resize_grid();
+        }
+        let turning = self.donut_is_turning();
+        if turning && now >= self.donut_next {
+            // Timed, not counted: after a stall the donut jumps instead of running slow.
+            let seconds = self.donut_started.elapsed().as_secs_f32();
+            if let Some(donut) = &mut self.donut {
+                donut.render(seconds);
+            }
+            self.donut_next = now + DONUT_TIME;
+            self.dirty = true;
+        }
+
+        let mut wake = [
+            self.bell_until,
+            self.scroll_marker_until,
+            self.autoscroll.map(|(_, due)| due),
+            turning.then_some(self.donut_next),
+            self.resize_at,
+        ]
+        .into_iter()
+        .flatten()
+        .min();
         if self.dirty {
             let next_frame = self.drawn_at + FRAME_TIME;
             if now >= next_frame {
@@ -180,10 +258,13 @@ impl Terminal {
             return;
         };
 
-        self.engine.snapshot(&mut self.screen);
+        if std::mem::take(&mut self.screen_changed) {
+            self.engine.snapshot(&mut self.screen);
+        }
         let overlay = Overlay {
             focused: self.focused,
             hovered: self.hovered,
+            maximized: self.window.is_maximized(),
             scroll_marker: self.scroll_marker_until.is_some(),
             border: (!platform::SYSTEM_BORDER).then_some(if self.bell_until.is_some() {
                 BELL_BORDER
@@ -195,13 +276,21 @@ impl Terminal {
         self.painter.paint(
             &mut buffer,
             (size.width, size.height),
-            &self.screen,
-            overlay,
+            Frame {
+                screen: &self.screen,
+                layer: self.donut.as_ref().map(|donut| Layer {
+                    cols: donut.cols(),
+                    rows: donut.rows(),
+                    cells: donut.cells(),
+                }),
+                overlay,
+            },
             keep,
             &mut self.damage,
         );
         self.drawn_at = Instant::now();
 
+        join_rows(&mut self.damage);
         let damage: Vec<softbuffer::Rect> = self.damage.iter().filter_map(damage_rect).collect();
         // Nothing changed but the system asked for a redraw: show the whole frame.
         let _ = if damage.is_empty() {
@@ -211,7 +300,7 @@ impl Terminal {
         };
     }
 
-    /// Matches the grid to the window after a resize or a change of display scale.
+    /// Called after the window or the size of the letters changed.
     pub fn fit_grid(&mut self) {
         let pixels = self.window.inner_size();
         // A minimized window reports zero: keep the shell's size.
@@ -219,18 +308,28 @@ impl Terminal {
             return;
         }
         platform::set_opacity(&self.window, OPACITY);
-        let size = grid_for(&self.painter, pixels);
-        if size != self.size {
-            self.size = size;
-            self.engine.resize(size);
-        }
+        self.resize_at =
+            (grid_for(&self.painter, pixels) != self.size).then(|| Instant::now() + RESIZE_TIME);
+        self.screen_changed = true;
         self.window.request_redraw();
+    }
+
+    fn resize_grid(&mut self) {
+        let pixels = self.window.inner_size();
+        if pixels.width == 0 || pixels.height == 0 {
+            return;
+        }
+        self.size = grid_for(&self.painter, pixels);
+        self.engine.resize(self.size);
+        self.redraw_soon();
     }
 
     pub fn set_focus(&mut self, focused: bool) {
         self.focused = focused;
         if !focused {
             self.hovered = None;
+            self.selecting = false;
+            self.autoscroll = None;
         }
         platform::set_opacity(&self.window, OPACITY);
         if self.engine.modes().focus_events {
@@ -246,8 +345,49 @@ impl Terminal {
         self.redraw_soon();
     }
 
+    /// Starts, keeps or stops the scrolling of a dragged selection.
+    pub fn set_autoscroll(&mut self, lines: i32) {
+        self.autoscroll = match (lines, self.autoscroll) {
+            (0, _) => None,
+            (_, Some((_, due))) => Some((lines, due)),
+            (_, None) => Some((lines, Instant::now())),
+        };
+    }
+
+    pub fn zoom(&mut self, steps: i32) {
+        self.painter.zoom(steps);
+        self.fit_grid();
+    }
+
+    pub fn toggle_donut(&mut self) {
+        self.donut = match self.donut {
+            Some(_) => None,
+            None => {
+                let mut donut = Donut::new(DONUT_SIZE.0, DONUT_SIZE.1);
+                donut.render(self.donut_started.elapsed().as_secs_f32());
+                Some(donut)
+            }
+        };
+        self.redraw_soon();
+    }
+
+    /// It rests while nobody is looking.
+    fn donut_is_turning(&self) -> bool {
+        self.donut.is_some()
+            && (self.focused || self.donut_options.always)
+            && self.window.is_minimized() != Some(true)
+    }
+
     pub fn toggle_maximized(&self) {
         self.window.set_maximized(!self.window.is_maximized());
+    }
+}
+
+/// Windows names the console after the shell's file path: show the terminal's name instead.
+fn window_title(title: Option<&str>) -> &str {
+    match title {
+        Some(title) if !title.to_ascii_lowercase().ends_with(".exe") && !title.is_empty() => title,
+        _ => TITLE,
     }
 }
 
@@ -262,6 +402,21 @@ fn grid_for(painter: &Painter, pixels: PhysicalSize<u32>) -> Size {
     }
 }
 
+/// Rows that touch are sent to the screen as one block: one large copy costs less
+/// than many small ones.
+fn join_rows(damage: &mut Vec<Rect>) {
+    damage.dedup_by(|row, block| {
+        let touching = row.y == block.y + block.height;
+        if touching {
+            let right = (block.x + block.width).max(row.x + row.width);
+            block.x = block.x.min(row.x);
+            block.width = right - block.x;
+            block.height += row.height;
+        }
+        touching
+    });
+}
+
 fn damage_rect(rect: &Rect) -> Option<softbuffer::Rect> {
     Some(softbuffer::Rect {
         x: u32::try_from(rect.x).ok()?,
@@ -269,4 +424,32 @@ fn damage_rect(rect: &Rect) -> Option<softbuffer::Rect> {
         width: NonZeroU32::new(u32::try_from(rect.width).ok()?)?,
         height: NonZeroU32::new(u32::try_from(rect.height).ok()?)?,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rows_that_touch_become_one_block() {
+        let mut damage = vec![
+            Rect::new(10, 0, 20, 16),
+            Rect::new(5, 16, 10, 16),
+            Rect::new(0, 64, 8, 16),
+        ];
+        join_rows(&mut damage);
+        assert_eq!(damage.len(), 2);
+        assert_eq!(
+            (damage[0].x, damage[0].width, damage[0].height),
+            (5, 25, 32)
+        );
+        assert_eq!(damage[1].y, 64);
+    }
+
+    #[test]
+    fn shell_paths_are_not_used_as_titles() {
+        assert_eq!(window_title(Some(r"C:\Windows\powershell.EXE")), TITLE);
+        assert_eq!(window_title(Some("vim notes.txt")), "vim notes.txt");
+        assert_eq!(window_title(None), TITLE);
+    }
 }

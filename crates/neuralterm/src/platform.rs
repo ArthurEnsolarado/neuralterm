@@ -1,6 +1,6 @@
 //! The few things winit does not cover.
 
-use winit::window::{Window, WindowAttributes};
+use winit::window::{Icon, Window, WindowAttributes};
 
 /// Window look that depends on the system: rounded corners and a thin border.
 pub fn decorate(attributes: WindowAttributes, border: u32) -> WindowAttributes {
@@ -35,6 +35,31 @@ pub fn set_border(window: &Window, border: u32) {
 #[cfg(windows)]
 fn color(rgb: u32) -> winit::platform::windows::Color {
     winit::platform::windows::Color::from_rgb((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8)
+}
+
+/// The app icon built into the executable, in the given size.
+pub fn icon(size: u32) -> Option<Icon> {
+    #[cfg(windows)]
+    {
+        use winit::dpi::PhysicalSize;
+        use winit::platform::windows::IconExtWindows;
+        Icon::from_resource(1, Some(PhysicalSize::new(size, size))).ok()
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = size;
+        None
+    }
+}
+
+pub fn set_taskbar_icon(window: &Window, size: u32) {
+    #[cfg(windows)]
+    {
+        use winit::platform::windows::WindowExtWindows;
+        window.set_taskbar_icon(icon(size));
+    }
+    #[cfg(not(windows))]
+    let _ = (window, size);
 }
 
 /// Makes the whole window slightly see-through. Only Windows for now.
