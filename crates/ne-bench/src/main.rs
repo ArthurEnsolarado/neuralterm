@@ -28,6 +28,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         .map_err(|error| format!("build neuralterm first ({error})"))?
         .len();
 
+    let minutes = (2 * window + 3 * settle).as_secs().div_ceil(60);
+    eprintln!("Measuring for about {minutes} min. Leave the windows that open alone.");
+    eprintln!("Medindo por uns {minutes} min. Não mexa nas janelas que abrirem.\n");
     process::report(&exe, binary_size, settle, window)?;
     println!();
     paint::report()?;

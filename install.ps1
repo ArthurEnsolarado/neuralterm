@@ -20,11 +20,9 @@
     }
 
     # A program that is running cannot be opened for writing, whatever path started it.
-    foreach ($program in 'neuralterm.exe', 'nfetch.exe') {
-        if (Test-Path "$app\$program") {
-            try { [IO.File]::Open("$app\$program", 'Open', 'ReadWrite', 'None').Close() }
-            catch { throw 'neuralterm is open. Close its windows and run this again.' }
-        }
+    foreach ($program in Get-ChildItem "$app\*.exe" -ErrorAction SilentlyContinue) {
+        try { [IO.File]::Open($program.FullName, 'Open', 'ReadWrite', 'None').Close() }
+        catch { throw 'neuralterm is open. Close its windows and run this again.' }
     }
 
     $work = Join-Path ([IO.Path]::GetTempPath()) ('neuralterm-' + [Guid]::NewGuid().ToString('N'))

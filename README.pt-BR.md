@@ -53,8 +53,10 @@ programas não têm assinatura digital, então o Windows pode avisar sobre um zi
 **Extras**
 
 - `nfetch`: um resumo da sua máquina ao lado do logo, mostrado quando o terminal abre.
-- Uma rosquinha 3D girando no canto, a famosa `donut.c`. Ctrl+Shift+D desliga.
+- Uma rosquinha 3D girando no canto, a famosa `donut.c`. Ctrl+Shift+D desliga, e o comando `donut`
+  mostra uma grande.
 - No PowerShell, o Tab abre um menu com todas as opções pra completar.
+- [Comandos](#comandos) próprios. O `nhelp` lista todos.
 
 **Leve**
 
@@ -81,15 +83,20 @@ programas não têm assinatura digital, então o Windows pode avisar sobre um zi
 
 ## Comandos
 
-O neuralterm acrescenta dois comandos próprios à sua shell:
+O neuralterm acrescenta estes à sua shell:
 
 | Digite | O que acontece |
 |---|---|
-| `nfetch` | Mostra de novo o resumo da sua máquina |
+| `nhelp` | Lista os comandos e atalhos |
+| `nfetch` ou `ne-fetch` | Mostra de novo o resumo da sua máquina |
+| `donut` ou `ne-donut` | A rosquinha ocupando a janela. Qualquer tecla sai |
+| `ne-render` | Mostra cores, estilos de texto, bordas e símbolos |
+| `ne-vt` | Mostra o que o motor do terminal faz, e o tamanho da janela |
+| `ne-pty` | Mostra como a janela se liga à sua shell |
+| `ne-bench` ou `nbench` | Mede memória, CPU e tempo de desenho. Demora alguns minutos e abre janelas |
 | `neuralterm` | Abre outra janela |
 
-Todo o resto que você digita é respondido pela shell (`dir`, `cd`, `git`...). A rosquinha não é um
-comando: ela já está no canto, e Ctrl+Shift+D mostra ou esconde.
+Todo o resto que você digita é respondido pela shell (`dir`, `cd`, `git`...).
 
 ## O que ele não faz
 
@@ -130,7 +137,8 @@ O [tutorial](docs/TUTORIAL.pt-BR.md) explica a instalação, o uso e como funcio
 
 ## Por dentro do código
 
-Para quem vai mexer no neuralterm. São pastas de código dentro de `crates/`, **não são comandos**.
+Para quem vai mexer no neuralterm. São as pastas de código dentro de `crates/`. Vários
+[comandos](#comandos) têm o nome delas.
 
 | Parte | Papel |
 |---|---|
@@ -140,4 +148,5 @@ Para quem vai mexer no neuralterm. São pastas de código dentro de `crates/`, *
 | `ne-render` | Pinta a grade de letras num bloco de pixels |
 | `ne-fetch` | O programa `nfetch` |
 | `ne-donut` | A rosquinha girando |
+| `ne-tools` | Os comandos `nhelp`, `donut`, `ne-render`, `ne-vt` e `ne-pty` |
 | `ne-bench` | Mede memória, CPU e tempo de desenho |

@@ -10,10 +10,12 @@ const RAMP: [char; 10] = ['.', ',', ':', ';', '+', '*', '&', '#', '$', '@'];
 const TUBE: f32 = 1.0;
 const RING: f32 = 2.0;
 const DISTANCE: f32 = 5.0;
-/// Points sampled around the tube and around the ring: enough for a small frame
-/// to have no holes, and no more, since every one of them costs CPU.
+/// Points sampled around the tube and around the ring, for frames up to
+/// `SMALL_ROWS` high. Bigger ones take more, so they have no holes; no more than
+/// needed, since each point costs CPU.
 const TUBE_STEPS: usize = 30;
 const RING_STEPS: usize = 80;
+const SMALL_ROWS: usize = 12;
 
 pub struct Donut {
     cols: usize,
@@ -21,23 +23,35 @@ pub struct Donut {
     cells: Vec<char>,
     depth: Vec<f32>,
     /// Sine and cosine of every sampled angle, computed once.
-    tube_angles: [(f32, f32); TUBE_STEPS],
-    ring_angles: [(f32, f32); RING_STEPS],
+    tube_angles: Vec<(f32, f32)>,
+    ring_angles: Vec<(f32, f32)>,
 }
 
-fn angles<const N: usize>() -> [(f32, f32); N] {
-    std::array::from_fn(|step| (step as f32 / N as f32 * std::f32::consts::TAU).sin_cos())
+fn angles(steps: usize) -> Vec<(f32, f32)> {
+    (0..steps)
+        .map(|step| (step as f32 / steps as f32 * std::f32::consts::TAU).sin_cos())
+        .collect()
 }
 
 impl Donut {
     pub fn new(cols: usize, rows: usize) -> Self {
+        // The nearest side of the torus is magnified the most: it sets the count.
+        let (tube, ring) = if rows <= SMALL_ROWS {
+            (TUBE_STEPS, RING_STEPS)
+        } else {
+            (rows * 9 / 2, cols * 13 / 2)
+        };
+        Self::sampled(cols, rows, tube, ring)
+    }
+
+    fn sampled(cols: usize, rows: usize, tube: usize, ring: usize) -> Self {
         Self {
             cols,
             rows,
             cells: vec![' '; cols * rows],
             depth: vec![0.0; cols * rows],
-            tube_angles: angles(),
-            ring_angles: angles(),
+            tube_angles: angles(tube),
+            ring_angles: angles(ring),
         }
     }
 
@@ -67,8 +81,8 @@ impl Donut {
         let scale_x = self.cols as f32 * DISTANCE * 0.42 / (TUBE + RING);
         let scale_y = self.rows as f32 * DISTANCE * 0.42 / (TUBE + RING);
 
-        for (sin_t, cos_t) in self.tube_angles {
-            for (sin_p, cos_p) in self.ring_angles {
+        for &(sin_t, cos_t) in &self.tube_angles {
+            for &(sin_p, cos_p) in &self.ring_angles {
                 let ring = RING + TUBE * cos_t;
                 let side = TUBE * sin_t;
 
@@ -123,6 +137,32 @@ mod tests {
     fn it_turns_with_time() {
         assert_ne!(picture(0.0), picture(0.05));
         assert_eq!(picture(1.0), picture(1.0));
+    }
+
+    #[test]
+    fn a_big_one_has_no_holes() {
+        let mut worst = 0;
+        for step in 0..40 {
+            let seconds = step as f32 * 0.4;
+            let mut donut = Donut::new(80, 40);
+            let mut solid = Donut::sampled(80, 40, 600, 1800);
+            donut.render(seconds);
+            solid.render(seconds);
+            // A hole is a cell showing something far behind the surface that
+            // should be there, while the cells around it show that surface. The
+            // outline does not count: there the surface only grazes the cell.
+            let (seen, real) = (&donut.depth, &solid.depth);
+            let holes = (1..39)
+                .flat_map(|row| (1..79).map(move |col| row * 80 + col))
+                .filter(|&at| {
+                    let near = real[at] * 0.9;
+                    let around = [at - 1, at + 1, at - 80, at + 80];
+                    seen[at] < near && around.iter().filter(|&&a| seen[a] >= near).count() >= 3
+                })
+                .count();
+            worst = worst.max(holes);
+        }
+        assert!(worst <= 1, "{worst} holes in one picture");
     }
 
     #[test]

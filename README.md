@@ -52,8 +52,10 @@ programs are not digitally signed, so Windows may warn you about a zip downloade
 **Extras**
 
 - `nfetch`: a summary of your machine next to the logo, shown when the terminal opens.
-- A spinning 3D donut in the corner, after the famous `donut.c`. Ctrl+Shift+D turns it off.
+- A spinning 3D donut in the corner, after the famous `donut.c`. Ctrl+Shift+D turns it off, and the
+  `donut` command shows a big one.
 - In PowerShell, Tab opens a menu with every possible completion.
+- Its own [commands](#commands). `nhelp` lists them.
 
 **Light**
 
@@ -80,15 +82,20 @@ programs are not digitally signed, so Windows may warn you about a zip downloade
 
 ## Commands
 
-neuralterm gives your shell two commands of its own:
+neuralterm adds these to your shell:
 
 | Type | What happens |
 |---|---|
-| `nfetch` | Shows the summary of your machine again |
+| `nhelp` | Lists the commands and shortcuts |
+| `nfetch` or `ne-fetch` | Shows the summary of your machine again |
+| `donut` or `ne-donut` | The donut filling the window. Any key leaves |
+| `ne-render` | Shows colors, text styles, lines and symbols |
+| `ne-vt` | Shows what the terminal engine supports, and the window size |
+| `ne-pty` | Shows how the window is joined to your shell |
+| `ne-bench` or `nbench` | Measures memory, CPU and drawing time. Takes a few minutes and opens windows |
 | `neuralterm` | Opens another window |
 
-Everything else you type is answered by your shell (`dir`, `cd`, `git`...). The donut is not a command:
-it is already in the corner, and Ctrl+Shift+D shows or hides it.
+Everything else you type is answered by your shell (`dir`, `cd`, `git`...).
 
 ## What it does not do
 
@@ -129,7 +136,8 @@ The [tutorial](docs/TUTORIAL.md) walks through installation, use and how it work
 
 ## Inside the source code
 
-For people changing neuralterm. These are folders of code under `crates/`, **not commands**.
+For people changing neuralterm. These are the folders of code under `crates/`. Several of the
+[commands](#commands) are named after them.
 
 | Part | Role |
 |---|---|
@@ -139,4 +147,5 @@ For people changing neuralterm. These are folders of code under `crates/`, **not
 | `ne-render` | Paints the grid of characters into a pixel buffer |
 | `ne-fetch` | The `nfetch` program |
 | `ne-donut` | The spinning donut |
+| `ne-tools` | The `nhelp`, `donut`, `ne-render`, `ne-vt` and `ne-pty` commands |
 | `ne-bench` | Measures memory, CPU and drawing time |

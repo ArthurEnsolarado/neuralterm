@@ -55,6 +55,8 @@ pub struct Terminal {
     /// The copy of the screen is out of date. Not set for a mere turn of the donut,
     /// which then costs no reading of the terminal.
     screen_changed: bool,
+    /// A program has taken the whole screen: the donut gets out of its way.
+    full_screen: bool,
     /// When to give the text the size of the window.
     resize_at: Option<Instant>,
     drawn_at: Instant,
@@ -137,6 +139,7 @@ impl Terminal {
             scroll_marker_until: None,
             dirty: false,
             screen_changed: true,
+            full_screen: false,
             resize_at: None,
             drawn_at: Instant::now(),
             modifiers: ModifiersState::empty(),
@@ -260,6 +263,7 @@ impl Terminal {
 
         if std::mem::take(&mut self.screen_changed) {
             self.engine.snapshot(&mut self.screen);
+            self.full_screen = self.engine.modes().alt_screen;
         }
         let overlay = Overlay {
             focused: self.focused,
@@ -278,11 +282,15 @@ impl Terminal {
             (size.width, size.height),
             Frame {
                 screen: &self.screen,
-                layer: self.donut.as_ref().map(|donut| Layer {
-                    cols: donut.cols(),
-                    rows: donut.rows(),
-                    cells: donut.cells(),
-                }),
+                layer: self
+                    .donut
+                    .as_ref()
+                    .filter(|_| !self.full_screen)
+                    .map(|donut| Layer {
+                        cols: donut.cols(),
+                        rows: donut.rows(),
+                        cells: donut.cells(),
+                    }),
                 overlay,
             },
             keep,
@@ -374,6 +382,7 @@ impl Terminal {
     /// It rests while nobody is looking.
     fn donut_is_turning(&self) -> bool {
         self.donut.is_some()
+            && !self.full_screen
             && (self.focused || self.donut_options.always)
             && self.window.is_minimized() != Some(true)
     }

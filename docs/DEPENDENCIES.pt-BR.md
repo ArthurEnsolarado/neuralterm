@@ -24,7 +24,7 @@ contando as indiretas e as do próprio projeto. A rosquinha não usa biblioteca 
 | [swash](https://github.com/dfrg/swash) | 0.2.10 | Apache-2.0 ou MIT | ne-render | Transforma o contorno da fonte em figura |
 | [memmap2](https://github.com/RazrFalcon/memmap2-rs) | 0.9.12 | MIT ou Apache-2.0 | ne-render | Mapeia os arquivos de fonte na memória |
 | [arboard](https://github.com/1Password/arboard) | 3.7.0 | MIT ou Apache-2.0 | neuralterm | Área de transferência |
-| [windows-sys](https://github.com/microsoft/windows-rs) | 0.61.2 | MIT ou Apache-2.0 | neuralterm, ne-fetch (Windows) | Transparência, ícone, abrir links; dados do sistema |
+| [windows-sys](https://github.com/microsoft/windows-rs) | 0.61.2 | MIT ou Apache-2.0 | neuralterm, ne-fetch, ne-tools (Windows) | Transparência, ícone, abrir links; dados do sistema; console |
 | [crossbeam-channel](https://github.com/crossbeam-rs/crossbeam) | 0.5.17 | MIT ou Apache-2.0 | ne-vt | Leva avisos de uma thread pra outra |
 | [sysinfo](https://github.com/GuillaumeGomez/sysinfo) | 0.40.5 | MIT | ne-fetch, ne-bench | Lê dados do sistema e de processos |
 

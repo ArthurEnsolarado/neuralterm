@@ -4,7 +4,7 @@ param([Parameter(Mandatory)][string]$Out)
 $ErrorActionPreference = 'Stop'
 $target = 'x86_64-pc-windows-msvc'
 
-$used = cargo tree -p neuralterm -p ne-fetch -e normal --target $target --prefix none --format '{p}' |
+$used = cargo tree -p neuralterm -p ne-fetch -p ne-tools -p ne-bench -e normal --target $target --prefix none --format '{p}' |
     Where-Object { $_ } |
     ForEach-Object { $part = $_.Split(' '); "$($part[0]) $($part[1].TrimStart('v'))" } |
     Sort-Object -Unique
@@ -15,7 +15,7 @@ if ($LASTEXITCODE) { throw 'cargo metadata failed' }
 
 $utf8 = New-Object Text.UTF8Encoding($false)
 $text = New-Object Text.StringBuilder
-[void]$text.AppendLine('Libraries inside neuralterm and nfetch, with their licenses.')
+[void]$text.AppendLine('Libraries inside neuralterm and its commands, with their licenses.')
 [void]$text.AppendLine('The Rust standard library is also included (MIT or Apache-2.0, https://github.com/rust-lang/rust).')
 
 foreach ($package in $packages | Sort-Object name, version) {

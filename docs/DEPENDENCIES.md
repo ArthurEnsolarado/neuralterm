@@ -24,7 +24,7 @@ indirect ones and the project's own. The donut uses no outside library.
 | [swash](https://github.com/dfrg/swash) | 0.2.10 | Apache-2.0 or MIT | ne-render | Turns font outlines into pictures |
 | [memmap2](https://github.com/RazrFalcon/memmap2-rs) | 0.9.12 | MIT or Apache-2.0 | ne-render | Maps font files into memory |
 | [arboard](https://github.com/1Password/arboard) | 3.7.0 | MIT or Apache-2.0 | neuralterm | Clipboard |
-| [windows-sys](https://github.com/microsoft/windows-rs) | 0.61.2 | MIT or Apache-2.0 | neuralterm, ne-fetch (Windows) | Transparency, icon, opening links; system details |
+| [windows-sys](https://github.com/microsoft/windows-rs) | 0.61.2 | MIT or Apache-2.0 | neuralterm, ne-fetch, ne-tools (Windows) | Transparency, icon, opening links; system details; console |
 | [crossbeam-channel](https://github.com/crossbeam-rs/crossbeam) | 0.5.17 | MIT or Apache-2.0 | ne-vt | Passes events between threads |
 | [sysinfo](https://github.com/GuillaumeGomez/sysinfo) | 0.40.5 | MIT | ne-fetch, ne-bench | Reads system and process information |
 

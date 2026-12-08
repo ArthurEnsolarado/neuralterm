@@ -57,7 +57,8 @@ cargo build --release
 The first build downloads and compiles every dependency, so it takes several minutes.
 Later builds only compile what changed.
 
-This makes two programs in `target/release`: `neuralterm` (the terminal) and `nfetch`. On Windows:
+This makes four programs in `target/release`: `neuralterm` (the terminal), `nfetch`, `ne-bench` and
+`ne-tools`, which holds the other commands (`ne-tools help`, `ne-tools donut`...). On Windows:
 
 ```powershell
 .\target\release\neuralterm.exe
@@ -65,13 +66,14 @@ This makes two programs in `target/release`: `neuralterm` (the terminal) and `nf
 
 ### Add it to the Windows Start menu
 
-This copies both programs to your user folder and creates a shortcut. Run it from the project folder,
-with neuralterm closed.
+This copies the programs to your user folder, one file per command, and creates a shortcut. Run it
+from the project folder, with neuralterm closed.
 
 ```powershell
+powershell -ExecutionPolicy Bypass -File packaging\package.ps1
 $d = "$env:LOCALAPPDATA\Programs\neuralterm"
 New-Item -ItemType Directory -Force $d | Out-Null
-Copy-Item target\release\neuralterm.exe, target\release\nfetch.exe $d -Force
+Copy-Item dist\files\* $d -Force
 $s = (New-Object -ComObject WScript.Shell).CreateShortcut("$env:APPDATA\Microsoft\Windows\Start Menu\Programs\neuralterm.lnk")
 $s.TargetPath = "$d\neuralterm.exe"
 $s.WorkingDirectory = $env:USERPROFILE
@@ -118,7 +120,8 @@ Hold Shift to select text instead.
 neuralterm starts your shell and, in it, runs `nfetch`. In PowerShell it also makes Tab open a menu of
 completions (your profile is loaded as usual). If it is opened from a Windows system folder, as some
 shortcuts do, it starts in your home folder instead. The folder holding `neuralterm` is added to the
-end of the shell's `PATH`, so `nfetch` can be typed anywhere.
+end of the shell's `PATH`, so `nfetch` and the other commands can be typed anywhere. Type `nhelp` to
+see them, or read [what each one does](../README.md#commands).
 
 ![Tab completion](screenshots/typing.png)
 
@@ -149,7 +152,8 @@ your user and computer names: before sharing a picture, use `--sample`.
 A ring rotated in 3D and drawn with characters, in the bottom right corner, behind the text. It is a
 well-known programmer's toy, first written as `donut.c` by Andy Sloane. It turns only while the window
 is focused, and it is the one thing that uses the processor while you do nothing: Ctrl+Shift+D turns
-it off.
+it off. It hides while a full-screen program, such as an editor, is running. The `donut` command shows
+one as big as the window, until you press a key.
 
 To run a specific program instead of your shell:
 
@@ -320,3 +324,4 @@ The shell runs as a separate process and is not counted.
 | A character shows as a box | No installed font that neuralterm looks at has it |
 | Copy does nothing | Select the text first, then press Ctrl+C or right-click |
 | `nfetch` is not recognized | Build everything with `cargo build --release`, not only the terminal |
+| `nhelp`, `donut` or `ne-vt` is not recognized | Run the install command again, with neuralterm closed. From source, use the files made by `packaging/package.ps1` |

@@ -57,7 +57,8 @@ cargo build --release
 A primeira compilação baixa e compila todas as dependências, por isso demora vários minutos.
 As próximas compilam só o que mudou.
 
-Isso cria dois programas em `target/release`: `neuralterm` (o terminal) e `nfetch`. No Windows:
+Isso cria quatro programas em `target/release`: `neuralterm` (o terminal), `nfetch`, `ne-bench` e
+`ne-tools`, que guarda os outros comandos (`ne-tools help`, `ne-tools donut`...). No Windows:
 
 ```powershell
 .\target\release\neuralterm.exe
@@ -65,13 +66,14 @@ Isso cria dois programas em `target/release`: `neuralterm` (o terminal) e `nfetc
 
 ### Colocar no Menu Iniciar do Windows
 
-Isto copia os dois programas pra sua pasta de usuário e cria um atalho. Rode na pasta do projeto, com o
-neuralterm fechado.
+Isto copia os programas pra sua pasta de usuário, um arquivo por comando, e cria um atalho. Rode na
+pasta do projeto, com o neuralterm fechado.
 
 ```powershell
+powershell -ExecutionPolicy Bypass -File packaging\package.ps1
 $d = "$env:LOCALAPPDATA\Programs\neuralterm"
 New-Item -ItemType Directory -Force $d | Out-Null
-Copy-Item target\release\neuralterm.exe, target\release\nfetch.exe $d -Force
+Copy-Item dist\files\* $d -Force
 $s = (New-Object -ComObject WScript.Shell).CreateShortcut("$env:APPDATA\Microsoft\Windows\Start Menu\Programs\neuralterm.lnk")
 $s.TargetPath = "$d\neuralterm.exe"
 $s.WorkingDirectory = $env:USERPROFILE
@@ -117,7 +119,8 @@ pra ele. Segure Shift pra selecionar texto.
 O neuralterm abre a sua shell e roda o `nfetch` nela. No PowerShell, também faz o Tab abrir um menu de
 opções (seu perfil é carregado normalmente). Se for aberto de dentro de uma pasta de sistema do
 Windows, como alguns atalhos fazem, ele começa na sua pasta de usuário. A pasta onde está o
-`neuralterm` entra no fim do `PATH` da shell, pra você poder digitar `nfetch` em qualquer lugar.
+`neuralterm` entra no fim do `PATH` da shell, pra você poder digitar o `nfetch` e os outros comandos em
+qualquer lugar. Digite `nhelp` pra ver todos, ou leia [o que cada um faz](../README.pt-BR.md#comandos).
 
 ![Completando com Tab](screenshots/typing.png)
 
@@ -147,7 +150,9 @@ nome de usuário e o nome do computador: antes de compartilhar um print, use `--
 
 Um anel girando em 3D desenhado com letras, no canto de baixo, atrás do texto. É uma brincadeira famosa
 entre programadores, escrita primeiro como `donut.c` por Andy Sloane. Ela só gira com a janela em foco,
-e é a única coisa que usa o processador enquanto você não faz nada: Ctrl+Shift+D desliga.
+e é a única coisa que usa o processador enquanto você não faz nada: Ctrl+Shift+D desliga. Ela some
+enquanto um programa de tela cheia, como um editor, está rodando. O comando `donut` mostra uma do
+tamanho da janela, até você apertar uma tecla.
 
 Pra rodar um programa específico no lugar da shell:
 
@@ -318,3 +323,4 @@ A shell é um processo separado e não entra na conta.
 | Uma letra aparece como quadrado | Nenhuma fonte instalada que o neuralterm consulta tem essa letra |
 | Copiar não faz nada | Selecione o texto antes, depois aperte Ctrl+C ou o botão direito |
 | `nfetch` não é reconhecido | Compile tudo com `cargo build --release`, não só o terminal |
+| `nhelp`, `donut` ou `ne-vt` não é reconhecido | Rode o comando de instalação de novo, com o neuralterm fechado. Se compilou o código, use os arquivos feitos pelo `packaging/package.ps1` |
