@@ -1,0 +1,30 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.0.1"
+edition = "2024"
+rust-version = "1.95"
+publish = false
+
+[workspace.dependencies]
+# Exact versions, bumped on purpose.
+alacritty_terminal = { version = "=0.26.0", default-features = false }
+bytemuck = { version = "=1.25.2", features = ["derive"] }
+crossbeam-channel = "=0.5.17"
+pollster = "=1.0.3"
+swash = "=0.2.10"
+sysinfo = { version = "=0.40.5", default-features = false, features = ["system"] }
+wgpu = { version = "=30.0.2", default-features = false, features = ["std", "parking_lot", "wgsl"] }
+winit = "=0.30.13"
+
+ne-pty = { path = "crates/ne-pty" }
+ne-render = { path = "crates/ne-render" }
+ne-vt = { path = "crates/ne-vt" }
+
+[profile.release]
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true

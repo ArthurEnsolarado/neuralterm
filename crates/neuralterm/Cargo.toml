@@ -1,0 +1,12 @@
+[package]
+name = "neuralterm"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+ne-pty.workspace = true
+ne-render.workspace = true
+ne-vt.workspace = true
+winit.workspace = true
